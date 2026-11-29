@@ -12,6 +12,7 @@ import com.example.ai.CallerIdResearchEngine
 import com.example.ai.CallerIdResult
 import com.example.ai.FreeAiModel
 import com.example.ai.InteractiveQuizData
+import com.example.ai.MissingAiConfigException
 import com.example.ai.MultiAiResearchEngine
 import com.example.ai.PersonalMemoryExtractor
 import com.example.ai.QuizParser
@@ -121,6 +122,7 @@ data class ChatMessage(
   val savedTaskNote: TaskNoteItem? = null,
   val quizData: InteractiveQuizData? = null,
   val citedVaultDocs: List<String> = emptyList(),
+  val offerAiProviderSetup: Boolean = false,
 )
 
 @Immutable
@@ -946,6 +948,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     voiceLanguageHint = voiceLangHint,
                   )
                 }
+              } catch (e: MissingAiConfigException) {
+                Log.w("HomeViewModel", "Missing AI key or Firebase config", e)
+                appendAssistantMessage(
+                  threadId = threadId,
+                  titleSeed = promptText,
+                  message =
+                    ChatMessage(
+                      id = assistantMessageId,
+                      isUser = false,
+                      text = e.localizedMessage ?: "Add a free AI API key in Settings -> AI Providers to activate cloud AI in this build.",
+                      category = ResponseCategory.RESEARCH,
+                      attributionTags = listOf("AI SETUP"),
+                      offerAiProviderSetup = true,
+                    ),
+                )
+                return@launch
               } catch (e: TimeoutCancellationException) {
                 Log.e("HomeViewModel", "AI inference timed out", e)
                 appendAssistantMessage(

@@ -35,6 +35,14 @@ jobs:
       - name: Print Package Name & SHA-1 Fingerprint
         run: gradle signingReport
 
+      - name: Restore google-services.json if configured in GitHub Secrets
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+          fi
+
       - name: Remove duplicate WebP launcher icons
         run: rm -f app/src/main/res/mipmap-*/ic_launcher*.webp
 

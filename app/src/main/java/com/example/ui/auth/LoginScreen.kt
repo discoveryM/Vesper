@@ -3,8 +3,15 @@ package com.example.ui.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.MutableContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import java.security.MessageDigest
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -162,8 +169,13 @@ fun LoginScreen(
   val coroutineScope = rememberCoroutineScope()
   val sessionStore = remember(context) { UserSessionStore(context.applicationContext) }
 
+  val clipboardManager = LocalClipboardManager.current
+  val packageSha1 = remember(context) { getPackageSigningSha1(context) }
+
   var isAuthenticating by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
+  var showSha1CopyAction by remember { mutableStateOf(false) }
+  var sha1Copied by remember { mutableStateOf(false) }
   var contentVisible by remember { mutableStateOf(false) }
 
   LaunchedEffect(Unit) { contentVisible = true }
@@ -171,6 +183,8 @@ fun LoginScreen(
   fun handleGoogleSignIn() {
     if (isAuthenticating) return
     errorMessage = null
+    showSha1CopyAction = false
+    sha1Copied = false
 
     val webClientResId =
       context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
@@ -192,35 +206,49 @@ fun LoginScreen(
 
     isAuthenticating = true
     coroutineScope.launch {
+      val startMs = SystemClock.elapsedRealtime()
       try {
-        val credentialManager = CredentialManager.create(activity)
+        val mutableActivityContext = MutableContextWrapper(activity)
+        val credentialManager = CredentialManager.create(mutableActivityContext)
         val nonce = generateSecureRandomNonce()
-        val signInOption =
-          GetSignInWithGoogleOption.Builder(serverClientId = clientId)
-            .setNonce(nonce)
-            .build()
+
+        suspend fun requestWithBottomSheet(): androidx.credentials.GetCredentialResponse {
+          val googleIdOption =
+            GetGoogleIdOption.Builder()
+              .setFilterByAuthorizedAccounts(false)
+              .setAutoSelectEnabled(false)
+              .setServerClientId(clientId)
+              .setNonce(nonce)
+              .build()
+          val fallbackRequest =
+            GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
+          return credentialManager.getCredential(
+            context = mutableActivityContext,
+            request = fallbackRequest,
+          )
+        }
 
         val result =
           try {
+            val signInOption =
+              GetSignInWithGoogleOption.Builder(serverClientId = clientId)
+                .setNonce(nonce)
+                .build()
             val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
             credentialManager.getCredential(
-              context = activity,
+              context = mutableActivityContext,
               request = request,
             )
           } catch (_: NoCredentialException) {
-            val googleIdOption =
-              GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(false)
-                .setAutoSelectEnabled(false)
-                .setServerClientId(clientId)
-                .setNonce(nonce)
-                .build()
-            val fallbackRequest =
-              GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
-            credentialManager.getCredential(
-              context = activity,
-              request = fallbackRequest,
-            )
+            requestWithBottomSheet()
+          } catch (cancelErr: GetCredentialCancellationException) {
+            val elapsed = SystemClock.elapsedRealtime() - startMs
+            if (elapsed < 900L) {
+              Log.w("Auth", "SIWG aborted in ${elapsed}ms, trying GetGoogleIdOption fallback", cancelErr)
+              requestWithBottomSheet()
+            } else {
+              throw cancelErr
+            }
           }
 
         val credential = result.credential
@@ -250,16 +278,37 @@ fun LoginScreen(
           errorMessage = "Unsupported credential type returned."
         }
       } catch (e: GetCredentialCancellationException) {
-        Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
-        errorMessage = "Sign-in cancelled."
+        val elapsed = SystemClock.elapsedRealtime() - startMs
+        Log.w("Auth", "Google Sign-In cancelled after ${elapsed}ms: ${e.message}", e)
+        if (elapsed < 1200L) {
+          showSha1CopyAction = packageSha1 != null
+          errorMessage =
+            buildString {
+              append("Google Sign-In could not open (${e.message ?: "aborted by Play Services"}). ")
+              append("Verify an Android OAuth Client exists in the same Cloud Project as your Web Client ID for package ")
+              append(context.packageName)
+              if (packageSha1 != null) {
+                append(" with SHA-1: ")
+                append(packageSha1)
+              }
+              append(" (and add your Gmail to OAuth Test Users if in Testing mode), or continue as Guest.")
+            }
+        } else {
+          errorMessage = "Sign-in cancelled."
+        }
       } catch (e: NoCredentialException) {
         Log.w("Auth", "NoCredentialException during Google Sign-In: ${e.message}", e)
-        errorMessage = "No Google account found in Play Services. Check account sync or continue as Guest."
+        showSha1CopyAction = packageSha1 != null
+        errorMessage =
+          "No Google account available for Sign-In. Check Play Services account sync, verify OAuth SHA-1" +
+            (if (packageSha1 != null) " ($packageSha1)" else "") +
+            ", or continue as Guest."
       } catch (e: GoogleIdTokenParsingException) {
         Log.e("Auth", "Google ID token parsing failed", e)
         errorMessage = e.localizedMessage ?: "Unable to parse Google ID token."
       } catch (e: GetCredentialException) {
         Log.e("Auth", "Google authentication failed: ${e.type} - ${e.message}", e)
+        showSha1CopyAction = packageSha1 != null
         errorMessage = e.localizedMessage ?: "Google authentication failed."
       } finally {
         isAuthenticating = false
@@ -354,13 +403,43 @@ fun LoginScreen(
                   .hairlineBorder(RoundedCornerShape(14.dp), tokens.capsuleBorder)
                   .testTag("login_error_banner"),
             ) {
-              Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.textSecondary,
-                textAlign = TextAlign.Center,
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-              )
+              ) {
+                Text(
+                  text = message,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = tokens.textSecondary,
+                  textAlign = TextAlign.Center,
+                )
+                if (showSha1CopyAction && packageSha1 != null) {
+                  Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                      Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(tokens.userBubble)
+                        .hairlineBorder(CircleShape, tokens.capsuleBorder)
+                        .clickable(role = Role.Button) {
+                          clipboardManager.setText(AnnotatedString(packageSha1))
+                          sha1Copied = true
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .testTag("copy_sha1_button"),
+                  ) {
+                    Text(
+                      text =
+                        if (sha1Copied) stringResource(R.string.login_sha1_copied)
+                        else stringResource(R.string.login_copy_sha1),
+                      style = MaterialTheme.typography.labelMedium,
+                      color = tokens.accentSilverBlue,
+                    )
+                  }
+                }
+              }
             }
           }
         }
@@ -547,6 +626,32 @@ private fun generateSecureRandomNonce(byteLength: Int = 32): String {
   val randomBytes = ByteArray(byteLength)
   SecureRandom().nextBytes(randomBytes)
   return Base64.encodeToString(randomBytes, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
+}
+
+@Suppress("DEPRECATION")
+private fun getPackageSigningSha1(context: Context): String? {
+  return runCatching {
+    val pkgInfo =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        context.packageManager.getPackageInfo(
+          context.packageName,
+          PackageManager.GET_SIGNING_CERTIFICATES,
+        )
+      } else {
+        context.packageManager.getPackageInfo(
+          context.packageName,
+          PackageManager.GET_SIGNATURES,
+        )
+      }
+    val sigBytes =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        pkgInfo.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+      } else {
+        pkgInfo.signatures?.firstOrNull()?.toByteArray()
+      } ?: return null
+    val digest = MessageDigest.getInstance("SHA-1").digest(sigBytes)
+    digest.joinToString(":") { byte -> "%02X".format(byte) }
+  }.getOrNull()
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF0A0A0C)

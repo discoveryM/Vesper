@@ -8,6 +8,8 @@
     <string name="login_continue_guest">Continue as Guest</string>
     <string name="login_signing_in">Authenticating…</string>
     <string name="login_web_client_id_hint">Configure WEB_CLIENT_ID in LoginScreen.kt for live Google Sign-In, or tap Continue as Guest.</string>
+    <string name="login_copy_sha1">Copy APK SHA-1</string>
+    <string name="login_sha1_copied">SHA-1 copied</string>
 
     <!-- Top Bar & Multi-LLM Model Selector -->
     <string name="cd_open_navigation_drawer">Open navigation drawer</string>
@@ -100,7 +102,8 @@
 
     <!-- AI Providers Sheet -->
     <string name="keys_title">AI Providers</string>
-    <string name="keys_subtitle">All 6 AI engines work out of the box with zero keys. Add optional free keys below for direct API speed and higher rate limits.</string>
+    <string name="keys_subtitle">No Firebase account needed. Built-in AI runs automatically in AI Studio APKs, or paste a free Gemini (aistudio.google.com/apikey) or Groq (console.groq.com) key below.</string>
+    <string name="open_ai_providers">Open AI Providers</string>
     <string name="keys_gemini_label">Google Gemini API Key (Optional)</string>
     <string name="keys_gemini_hint">AIza…</string>
     <string name="keys_perplexity_label">Perplexity API Key (Optional)</string>

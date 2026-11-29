@@ -77,6 +77,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.OpenInNew
@@ -529,6 +530,7 @@ fun HomeScreen(
                         securityScanPickerLauncher.launch(arrayOf("*/*"))
                       },
                       onSpeak = { viewModel.toggleSpeakMessage(msg.id) },
+                      onOpenAiProviders = { showFreeKeysSheet = true },
                     )
                   }
                 }
@@ -865,7 +867,7 @@ private fun VesperTopBar(
   Row(
     verticalAlignment = Alignment.CenterVertically,
     modifier =
-      Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 12.dp),
+      Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 4.dp),
   ) {
     IconButton(
       onClick = onOpenDrawer,
@@ -893,12 +895,12 @@ private fun VesperTopBar(
     // Center: Free Multi-LLM Selector Pill
     Box(
       contentAlignment = Alignment.Center,
-      modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+      modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
     ) {
       val isBeast = selectedModel == FreeAiModel.BEAST_MODE
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier =
           Modifier
             .minimumInteractiveComponentSize()
@@ -906,7 +908,7 @@ private fun VesperTopBar(
             .background(tokens.elevatedSurface)
             .hairlineBorder(CircleShape, if (isBeast) tokens.focusedBorder else tokens.hairlineBorder)
             .clickable(role = Role.Button) { modelMenuExpanded = true }
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
             .testTag("model_selector_pill"),
       ) {
         Box(
@@ -918,7 +920,7 @@ private fun VesperTopBar(
         )
         Text(
           text = selectedModel.pillLabel,
-          style = MaterialTheme.typography.labelLarge,
+          style = MaterialTheme.typography.labelMedium,
           color = tokens.textPrimary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -1182,6 +1184,7 @@ private fun AssistantResponseBlock(
   onCopyHash: (String) -> Unit,
   onLaunchSafeFileScan: () -> Unit,
   onSpeak: () -> Unit,
+  onOpenAiProviders: () -> Unit,
 ) {
   val context = LocalContext.current
   val tokens = VesperTokens.colors
@@ -1277,6 +1280,34 @@ private fun AssistantResponseBlock(
     // Instant WhatsApp/Telegram/SMS APK Scam Protection safe upload button
     if (message.offerApkHashScan) {
       ApkHashScanPromptButton(onClick = onLaunchSafeFileScan)
+    }
+
+    // 1-Tap AI Providers shortcut when standalone GitHub APK has no bundled Firebase config or keys
+    if (message.offerAiProviderSetup) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier =
+          Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .background(tokens.textPrimary)
+            .clickable(role = Role.Button, onClick = onOpenAiProviders)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("open_ai_providers_cta_${message.id}"),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.Key,
+          contentDescription = null,
+          tint = tokens.canvasBackground,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text = stringResource(R.string.open_ai_providers),
+          style = MaterialTheme.typography.labelLarge,
+          color = tokens.canvasBackground,
+        )
+      }
     }
 
     // Ready-to-Send Boss Deliverable Card (.pptx / .xlsx)

@@ -31,6 +31,8 @@ private const val MODEL_GEMINI_FLASH = "gemini-3.8-flash"
 private const val MODEL_GEMINI_LITE = "gemini-3.5-flash-lite"
 private const val AI_TIMEOUT_MS = 60_000L
 
+class MissingAiConfigException(message: String) : IOException(message)
+
 enum class FreeAiModel(
   val pillLabel: String,
   val displayName: String,
@@ -42,7 +44,7 @@ enum class FreeAiModel(
     subtitle = "Google's fast everyday AI via Firebase AI Logic",
   ),
   GEMINI_2_5_PRO(
-    pillLabel = "Gemini 3.8 Thinking",
+    pillLabel = "Gemini 3.8 Pro",
     displayName = "Gemini 3.8 Thinking",
     subtitle = "Deep reasoning, analysis & coding via Gemini 3.8",
   ),
@@ -178,6 +180,12 @@ class MultiAiResearchEngine(
   ): ResearchResult = coroutineScope {
     val question = sanitizePlainTextQuestion(plainTextQuestion)
     val keys = keysStore.getKeys()
+    if (!isFirebaseAvailable() && !keys.hasAnyKey) {
+      throw MissingAiConfigException(
+        "No AI key or Firebase config is included in this GitHub APK (no Firebase account needed).\n\n" +
+          "Tap 'Open AI Providers' below to paste a free Google Gemini, Groq, or OpenRouter key — or install the APK built directly in AI Studio.",
+      )
+    }
     val contextSuffix =
       buildString {
         if (personalContext.isNotBlank()) {
@@ -768,18 +776,22 @@ class MultiAiResearchEngine(
         throw e
       } catch (firebaseErr: Exception) {
         tryOptionalUserKeys(keys, systemInstruction, prompt, useGoogleSearchIfKey)
+          .getOrNull()
           ?: throw firebaseErr
       }
     }
 
     // FirebaseApp is not initialized (e.g. APK built on GitHub without app/google-services.json).
-    val userKeyResult = tryOptionalUserKeys(keys, systemInstruction, prompt, useGoogleSearchIfKey)
-    if (userKeyResult != null) return userKeyResult
+    val userKeyAttempt = tryOptionalUserKeys(keys, systemInstruction, prompt, useGoogleSearchIfKey)
+    userKeyAttempt.getOrNull()?.let { return it }
 
-    throw IOException(
-      "AI setup is incomplete in this APK build (app/google-services.json was not included). " +
-        "To fix this without a Firebase account: either download the APK directly from AI Studio, " +
-        "or paste a free Google Gemini / Groq / OpenRouter API key in Menu -> Settings -> AI Providers.",
+    userKeyAttempt.exceptionOrNull()?.let { realProviderError ->
+      throw realProviderError
+    }
+
+    throw MissingAiConfigException(
+      "No AI key or Firebase config is included in this GitHub APK (no Firebase account needed).\n\n" +
+        "Tap 'Open AI Providers' below to paste a free Google Gemini, Groq, or OpenRouter key — or install the APK built directly in AI Studio.",
     )
   }
 
@@ -788,68 +800,82 @@ class MultiAiResearchEngine(
     systemInstruction: String,
     prompt: String,
     useGoogleSearchIfKey: Boolean,
-  ): String? {
+  ): Result<String?> {
+    var lastError: Throwable? = null
+
     if (keys.hasGeminiKey) {
-      val direct =
-        try {
-          callGeminiUserKeyApi(
-            apiKey = keys.geminiKey.trim(),
-            modelId = "gemini-2.5-flash",
-            systemInstruction = systemInstruction,
-            prompt = prompt,
-            useGoogleSearch = useGoogleSearchIfKey,
-          )
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: Exception) {
-          Log.w(TAG, "Optional Gemini key call failed", e)
-          null
-        }
-      if (!direct.isNullOrBlank()) return direct
+      val geminiModels = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+      for (modelId in geminiModels) {
+        val direct =
+          try {
+            callGeminiUserKeyApi(
+              apiKey = keys.geminiKey.trim(),
+              modelId = modelId,
+              systemInstruction = systemInstruction,
+              prompt = prompt,
+              useGoogleSearch = useGoogleSearchIfKey,
+            )
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            lastError = e
+            Log.w(TAG, "Optional Gemini key call failed for $modelId", e)
+            null
+          }
+        if (!direct.isNullOrBlank()) return Result.success(direct)
+      }
     }
 
     if (keys.hasOpenRouterOrGroqKey) {
-      val direct =
-        try {
-          callOpenAiCompatible(
-            endpoint =
-              if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
-              else "https://openrouter.ai/api/v1/chat/completions",
-            apiKey = keys.openRouterOrGroqKey,
-            isOpenRouter = !keys.isGroqKey,
-            modelId =
-              if (keys.isGroqKey) "llama-3.3-70b-versatile"
-              else "meta-llama/llama-3.3-70b-instruct:free",
-            systemInstruction = systemInstruction,
-            prompt = prompt,
-          )
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: Exception) {
-          Log.w(TAG, "Optional OpenRouter/Groq key call failed", e)
-          null
+      val modelsToTry =
+        if (keys.isGroqKey) {
+          listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+        } else {
+          listOf("meta-llama/llama-3.3-70b-instruct:free", "openrouter/free")
         }
-      if (!direct.isNullOrBlank()) return direct
+      for (modelId in modelsToTry) {
+        val direct =
+          try {
+            callOpenAiCompatible(
+              endpoint =
+                if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
+                else "https://openrouter.ai/api/v1/chat/completions",
+              apiKey = keys.openRouterOrGroqKey.trim(),
+              isOpenRouter = !keys.isGroqKey,
+              modelId = modelId,
+              systemInstruction = systemInstruction,
+              prompt = prompt,
+            )
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            lastError = e
+            Log.w(TAG, "Optional OpenRouter/Groq key call failed for $modelId", e)
+            null
+          }
+        if (!direct.isNullOrBlank()) return Result.success(direct)
+      }
     }
 
     if (keys.hasPerplexityKey) {
       val direct =
         try {
           callPerplexitySonar(
-            apiKey = keys.perplexityKey,
+            apiKey = keys.perplexityKey.trim(),
             prompt = prompt,
             systemInstruction = systemInstruction,
           )
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
+          lastError = e
           Log.w(TAG, "Optional Perplexity key call failed", e)
           null
         }
-      if (!direct.isNullOrBlank()) return direct
+      if (!direct.isNullOrBlank()) return Result.success(direct)
     }
 
-    return null
+    return if (lastError != null) Result.failure(lastError) else Result.success(null)
   }
 
   private suspend fun queryFirebaseWithFallback(
