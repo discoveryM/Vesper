@@ -1,18 +1,23 @@
 package com.example.ai
 
+import android.util.Log
 import androidx.compose.runtime.Immutable
-import com.example.BuildConfig
 import com.example.data.FreeAiKeys
 import com.example.data.FreeAiKeysStore
+import com.google.firebase.Firebase
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.content
 import java.io.IOException
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,35 +25,40 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
+private const val TAG = "MultiAiResearchEngine"
+private const val MODEL_GEMINI_FLASH = "gemini-3.8-flash"
+private const val MODEL_GEMINI_LITE = "gemini-3.5-flash-lite"
+private const val AI_TIMEOUT_MS = 60_000L
+
 enum class FreeAiModel(
   val pillLabel: String,
   val displayName: String,
   val subtitle: String,
 ) {
   GEMINI_2_5_FLASH(
-    pillLabel = "Gemini 2.5 Flash",
-    displayName = "Gemini 2.5 Flash",
-    subtitle = "Google's fast everyday AI",
+    pillLabel = "Gemini 3.8 Flash",
+    displayName = "Gemini 3.8 Flash",
+    subtitle = "Google's fast everyday AI via Firebase AI Logic",
   ),
   GEMINI_2_5_PRO(
-    pillLabel = "Gemini 2.5 Pro",
-    displayName = "Gemini 2.5 Pro",
-    subtitle = "Google's heavy-duty reasoning & coding model",
+    pillLabel = "Gemini 3.8 Thinking",
+    displayName = "Gemini 3.8 Thinking",
+    subtitle = "Deep reasoning, analysis & coding via Gemini 3.8",
   ),
   PERPLEXITY_LIVE_SEARCH(
-    pillLabel = "Perplexity Search",
-    displayName = "Perplexity Live Search",
-    subtitle = "Real-time internet research & live citations",
+    pillLabel = "Live Search",
+    displayName = "Live Web Search",
+    subtitle = "Real-time research & Perplexity Sonar (optional key)",
   ),
   DEEPSEEK_R1(
     pillLabel = "DeepSeek R1",
-    displayName = "DeepSeek R1",
-    subtitle = "True chain-of-thought math & logic",
+    displayName = "DeepSeek R1 Reasoning",
+    subtitle = "Chain-of-thought logic via Gemini 3.8 / OpenRouter / Groq",
   ),
   LLAMA_3_3_70B(
-    pillLabel = "Llama 3.3 70B",
-    displayName = "Llama 3.3 70B",
-    subtitle = "Meta's fast open-source powerhouse",
+    pillLabel = "Llama / Lite",
+    displayName = "Fast Lite / Llama 3.3",
+    subtitle = "Ultra-fast responses via Gemini 3.5 Flash-Lite / Groq",
   ),
   BEAST_MODE(
     pillLabel = "Beast Research",
@@ -82,9 +92,9 @@ data class ResearchResult(
 )
 
 /**
- * True Multi-Provider AI Router & 4-Angle Beast Deep Research Engine.
- * Works out-of-the-box with zero API key setup using real distinct backends, and seamlessly
- * upgrades to official Gemini / Perplexity / OpenRouter / Groq endpoints when optional keys are saved.
+ * Multi-Provider AI Router & 4-Angle Beast Deep Research Engine.
+ * Powered out-of-the-box by Firebase AI Logic (Gemini 3.8 Flash & 3.5 Flash-Lite) with zero API key
+ * required, and optionally upgrades to Perplexity / OpenRouter / Groq endpoints when saved.
  * Strict Privacy Firewall: sends ONLY plain-text questions (never local URIs, apps, or passwords).
  */
 class MultiAiResearchEngine(
@@ -93,9 +103,17 @@ class MultiAiResearchEngine(
   private val client: OkHttpClient =
     OkHttpClient.Builder()
       .connectTimeout(25, TimeUnit.SECONDS)
-      .readTimeout(75, TimeUnit.SECONDS)
+      .readTimeout(65, TimeUnit.SECONDS)
       .writeTimeout(25, TimeUnit.SECONDS)
       .build()
+
+  private val defaultFlashModel by lazy {
+    Firebase.ai.generativeModel(modelName = MODEL_GEMINI_FLASH)
+  }
+
+  private val defaultLiteModel by lazy {
+    Firebase.ai.generativeModel(modelName = MODEL_GEMINI_LITE)
+  }
 
   suspend fun ask(
     plainTextQuestion: String,
@@ -108,7 +126,6 @@ class MultiAiResearchEngine(
   ): ResearchResult {
     val sanitizedQuestion = sanitizePlainTextQuestion(plainTextQuestion)
     val keys = keysStore.getKeys()
-    val geminiKey = resolveEffectiveGeminiKey(keys)
     val effectiveSystem =
       buildEffectiveSystemPrompt(
         personalContext = personalContext,
@@ -118,19 +135,19 @@ class MultiAiResearchEngine(
 
     return when (model) {
       FreeAiModel.GEMINI_2_5_FLASH ->
-        queryGemini25Flash(geminiKey, sanitizedQuestion, effectiveSystem, onLiveStatus)
+        queryGeminiFlash(sanitizedQuestion, effectiveSystem, onLiveStatus)
 
       FreeAiModel.GEMINI_2_5_PRO ->
-        queryGemini25Pro(geminiKey, sanitizedQuestion, effectiveSystem, onLiveStatus)
+        queryGeminiThinking(sanitizedQuestion, effectiveSystem, onLiveStatus)
 
       FreeAiModel.PERPLEXITY_LIVE_SEARCH ->
-        queryPerplexityOrSearch(keys, geminiKey, sanitizedQuestion, effectiveSystem, onLiveStatus)
+        queryPerplexityOrSearch(keys, sanitizedQuestion, effectiveSystem, onLiveStatus)
 
       FreeAiModel.DEEPSEEK_R1 ->
         queryDeepSeekR1(keys, sanitizedQuestion, effectiveSystem, onLiveStatus)
 
       FreeAiModel.LLAMA_3_3_70B ->
-        queryLlama33(keys, sanitizedQuestion, effectiveSystem, onLiveStatus)
+        queryLlamaOrLite(keys, sanitizedQuestion, effectiveSystem, onLiveStatus)
 
       FreeAiModel.BEAST_MODE ->
         askBeastFourAngle(
@@ -144,13 +161,7 @@ class MultiAiResearchEngine(
   }
 
   /**
-   * 4-Angle Parallel Deep Research + 5th Master Synthesis Call:
-   * - Call 1 (Overview): Comprehensive structural overview.
-   * - Call 2 (Live Web): Latest facts, stats, and sources (Google Search grounding / SearchGPT).
-   * - Call 3 (Deep Logic): Step-by-step technical mechanics, reasoning, and edge cases.
-   * - Call 4 (Critique): Counterarguments, limitations, and alternative perspectives.
-   * - Call 5 (Master Synthesis): Removes duplicates, highlights agreements vs conflicts, and formats
-   *   into Executive Summary, Deep Dive Findings, Technical/Practical Breakdown, Key Caveats/Next Steps.
+   * 4-Angle Parallel Deep Research + 5th Master Synthesis Call powered by Firebase AI Logic.
    */
   suspend fun askBeastFourAngle(
     plainTextQuestion: String,
@@ -161,7 +172,6 @@ class MultiAiResearchEngine(
   ): ResearchResult = coroutineScope {
     val question = sanitizePlainTextQuestion(plainTextQuestion)
     val keys = keysStore.getKeys()
-    val geminiKey = resolveEffectiveGeminiKey(keys)
     val contextSuffix =
       buildString {
         if (personalContext.isNotBlank()) {
@@ -190,89 +200,123 @@ class MultiAiResearchEngine(
 
     val overviewDeferred = async {
       val result =
-        runCatching {
-          queryAngle(
-            geminiKey = geminiKey,
-            fallbackPollinationsModel = "gemini",
+        try {
+          queryFirebaseWithFallback(
+            primaryModel = MODEL_GEMINI_FLASH,
             systemInstruction =
               "You are Vesper (Overview Research Engine). Provide a comprehensive structural overview of the topic: core concepts, key components, historical or domain context, and primary takeaways.",
             prompt = question,
-            useGoogleSearch = false,
           )
-        }.getOrElse { "Overview unavailable: ${it.message ?: "network error"}" }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.e(TAG, "Beast overview angle failed", e)
+          "Overview unavailable: ${e.localizedMessage ?: "request failed"}"
+        }
       markStep { copy(overviewDone = true) }
       result
     }
 
     val liveWebDeferred = async {
       val result =
-        runCatching {
+        try {
           if (keys.hasPerplexityKey) {
-            callPerplexitySonar(
-              apiKey = keys.perplexityKey,
-              prompt = question,
-              systemInstruction =
-                "You are Vesper (Live Web Research Engine). Focus strictly on the latest facts, up-to-date statistics, recent events, dates, and primary sources.",
-            )
+            try {
+              callPerplexitySonar(
+                apiKey = keys.perplexityKey,
+                prompt = question,
+                systemInstruction =
+                  "You are Vesper (Live Web Research Engine). Focus strictly on the latest facts, up-to-date statistics, recent events, dates, and primary sources.",
+              )
+            } catch (e: CancellationException) {
+              throw e
+            } catch (_: Exception) {
+              queryFirebaseWithFallback(
+                primaryModel = MODEL_GEMINI_FLASH,
+                systemInstruction =
+                  "You are Vesper (Live Web Research Engine). Provide verified facts, recent developments, concrete details, and practical references.",
+                prompt = question,
+              )
+            }
           } else {
-            queryAngle(
-              geminiKey = geminiKey,
-              fallbackPollinationsModel = "searchgpt",
+            queryFirebaseWithFallback(
+              primaryModel = MODEL_GEMINI_FLASH,
               systemInstruction =
-                "You are Vesper (Live Web Research Engine). Provide the latest verified facts, recent statistics, current developments, and concrete sources.",
+                "You are Vesper (Live Web Research Engine). Provide verified facts, recent developments, concrete details, and practical references.",
               prompt = question,
-              useGoogleSearch = true,
             )
           }
-        }.getOrElse { "Live Web unavailable: ${it.message ?: "network error"}" }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.e(TAG, "Beast live web angle failed", e)
+          "Live Web unavailable: ${e.localizedMessage ?: "request failed"}"
+        }
       markStep { copy(liveWebDone = true) }
       result
     }
 
     val deepLogicDeferred = async {
       val result =
-        runCatching {
+        try {
           if (keys.hasOpenRouterOrGroqKey) {
-            callOpenAiCompatible(
-              endpoint =
-                if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
-                else "https://openrouter.ai/api/v1/chat/completions",
-              apiKey = keys.openRouterOrGroqKey,
-              isOpenRouter = !keys.isGroqKey,
-              modelId =
-                if (keys.isGroqKey) "deepseek-r1-distill-llama-70b"
-                else "deepseek/deepseek-r1:free",
-              systemInstruction =
-                "You are Vesper (Technical Reasoning Engine). Explain step-by-step technical mechanics, underlying logic or quantitative details, causal chains, and edge cases.",
-              prompt = question,
-            )
+            try {
+              callOpenAiCompatible(
+                endpoint =
+                  if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
+                  else "https://openrouter.ai/api/v1/chat/completions",
+                apiKey = keys.openRouterOrGroqKey,
+                isOpenRouter = !keys.isGroqKey,
+                modelId =
+                  if (keys.isGroqKey) "deepseek-r1-distill-llama-70b"
+                  else "deepseek/deepseek-r1:free",
+                systemInstruction =
+                  "You are Vesper (Technical Reasoning Engine). Explain step-by-step technical mechanics, underlying logic or quantitative details, causal chains, and edge cases.",
+                prompt = question,
+              )
+            } catch (e: CancellationException) {
+              throw e
+            } catch (_: Exception) {
+              queryFirebaseWithFallback(
+                primaryModel = MODEL_GEMINI_FLASH,
+                systemInstruction =
+                  "You are Vesper (Technical Reasoning Engine). Break down step-by-step technical mechanics, underlying architecture or math, rigorous reasoning, and edge cases.",
+                prompt = question,
+              )
+            }
           } else {
-            queryAngle(
-              geminiKey = geminiKey,
-              fallbackPollinationsModel = "gemini-thinking",
+            queryFirebaseWithFallback(
+              primaryModel = MODEL_GEMINI_FLASH,
               systemInstruction =
                 "You are Vesper (Technical Reasoning Engine). Break down step-by-step technical mechanics, underlying architecture or math, rigorous reasoning, and edge cases.",
               prompt = question,
-              useGoogleSearch = false,
             )
           }
-        }.getOrElse { "Deep Logic unavailable: ${it.message ?: "network error"}" }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.e(TAG, "Beast deep logic angle failed", e)
+          "Deep Logic unavailable: ${e.localizedMessage ?: "request failed"}"
+        }
       markStep { copy(deepLogicDone = true) }
       result
     }
 
     val critiqueDeferred = async {
       val result =
-        runCatching {
-          queryAngle(
-            geminiKey = geminiKey,
-            fallbackPollinationsModel = "gemini",
+        try {
+          queryFirebaseWithFallback(
+            primaryModel = MODEL_GEMINI_LITE,
             systemInstruction =
               "You are Vesper (Critical Perspectives Engine). Identify strong counterarguments, hidden limitations, failure modes, trade-offs, and credible alternative perspectives.",
             prompt = question,
-            useGoogleSearch = false,
           )
-        }.getOrElse { "Critique unavailable: ${it.message ?: "network error"}" }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.e(TAG, "Beast critique angle failed", e)
+          "Critique unavailable: ${e.localizedMessage ?: "request failed"}"
+        }
       markStep { copy(critiqueDone = true) }
       result
     }
@@ -316,15 +360,16 @@ class MultiAiResearchEngine(
       }
 
     val masterReport =
-      runCatching {
-        queryAngle(
-          geminiKey = geminiKey,
-          fallbackPollinationsModel = "gemini",
+      try {
+        queryFirebaseWithFallback(
+          primaryModel = MODEL_GEMINI_FLASH,
           systemInstruction = synthesisSystem,
           prompt = synthesisInput,
-          useGoogleSearch = false,
         )
-      }.getOrElse {
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Beast synthesis failed", e)
         buildString {
           appendLine("## Executive Summary")
           appendLine(overviewOut)
@@ -343,7 +388,7 @@ class MultiAiResearchEngine(
     ResearchResult(
       text = masterReport,
       isBeastReport = true,
-      attributionTags = listOf("BEAST DEEP RESEARCH", "VERIFIED ACROSS 4 ANGLES"),
+      attributionTags = listOf("BEAST DEEP RESEARCH", "GEMINI 3.8 FLASH"),
       rawPerspectives =
         BeastPerspectives(
           overview = overviewOut,
@@ -360,22 +405,25 @@ class MultiAiResearchEngine(
     prompt: String,
   ): String {
     val keys = keysStore.getKeys()
-    val geminiKey = resolveEffectiveGeminiKey(keys)
     return when (sourceIndex) {
-      // Source 0: Public Web Sources (Perplexity Sonar -> Google Search grounding -> SearchGPT)
       0 ->
-        when {
-          keys.hasPerplexityKey ->
-            runCatching { callPerplexitySonar(keys.perplexityKey, prompt, systemInstruction) }
-              .getOrElse { queryAngle(geminiKey, "searchgpt", systemInstruction, prompt, true) }
-          else -> queryAngle(geminiKey, "searchgpt", systemInstruction, prompt, true)
+        if (keys.hasPerplexityKey) {
+          try {
+            callPerplexitySonar(keys.perplexityKey, prompt, systemInstruction)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: Exception) {
+            queryFirebaseWithFallback(MODEL_GEMINI_FLASH, systemInstruction, prompt)
+          }
+        } else {
+          queryFirebaseWithFallback(MODEL_GEMINI_FLASH, systemInstruction, prompt)
         }
-      // Source 1: Spam & Scam Databases (Gemini 2.5 Flash)
-      1 -> queryAngle(geminiKey, "gemini", systemInstruction, prompt, false)
-      // Source 2: Business & Official Directories (Llama 3.3 70B / Groq / OpenRouter / Pollinations)
+
+      1 -> queryFirebaseWithFallback(MODEL_GEMINI_FLASH, systemInstruction, prompt)
+
       2 ->
         if (keys.hasOpenRouterOrGroqKey) {
-          runCatching {
+          try {
             callOpenAiCompatible(
               endpoint =
                 if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
@@ -388,14 +436,18 @@ class MultiAiResearchEngine(
               systemInstruction = systemInstruction,
               prompt = prompt,
             )
-          }.getOrElse { callPollinations("llama", systemInstruction, prompt) }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: Exception) {
+            queryFirebaseWithFallback(MODEL_GEMINI_LITE, systemInstruction, prompt)
+          }
         } else {
-          callPollinations("llama", systemInstruction, prompt)
+          queryFirebaseWithFallback(MODEL_GEMINI_LITE, systemInstruction, prompt)
         }
-      // Source 3: Security & Threat Analysis (DeepSeek R1 / Gemini Thinking)
+
       else ->
         if (keys.hasOpenRouterOrGroqKey) {
-          runCatching {
+          try {
             callOpenAiCompatible(
               endpoint =
                 if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
@@ -408,9 +460,13 @@ class MultiAiResearchEngine(
               systemInstruction = systemInstruction,
               prompt = prompt,
             )
-          }.getOrElse { queryAngle(geminiKey, "gemini-thinking", systemInstruction, prompt, false) }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: Exception) {
+            queryFirebaseWithFallback(MODEL_GEMINI_FLASH, systemInstruction, prompt)
+          }
         } else {
-          queryAngle(geminiKey, "gemini-thinking", systemInstruction, prompt, false)
+          queryFirebaseWithFallback(MODEL_GEMINI_FLASH, systemInstruction, prompt)
         }
     }
   }
@@ -420,14 +476,10 @@ class MultiAiResearchEngine(
     prompt: String,
     useGoogleSearch: Boolean = true,
   ): String {
-    val keys = keysStore.getKeys()
-    val geminiKey = resolveEffectiveGeminiKey(keys)
-    return queryAngle(
-      geminiKey = geminiKey,
-      fallbackPollinationsModel = if (useGoogleSearch) "searchgpt" else "gemini",
+    return queryFirebaseWithFallback(
+      primaryModel = MODEL_GEMINI_FLASH,
       systemInstruction = systemInstruction,
       prompt = prompt,
-      useGoogleSearch = useGoogleSearch,
     )
   }
 
@@ -439,13 +491,18 @@ class MultiAiResearchEngine(
     if (cleanUtterance.isBlank()) return ""
     val systemPrompt =
       "You are a real-time speech translator. Translate the user's spoken phrase accurately into $targetLanguageLabel. Output ONLY the natural translated text with zero explanations, notes, or quotation marks."
-    return runCatching {
-      querySecurityGrounded(
+    return try {
+      queryFirebaseWithFallback(
+        primaryModel = MODEL_GEMINI_LITE,
         systemInstruction = systemPrompt,
         prompt = cleanUtterance,
-        useGoogleSearch = false,
-      )
-    }.getOrDefault(cleanUtterance).trim()
+      ).trim()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Live speech translation failed", e)
+      cleanUtterance
+    }
   }
 
   internal suspend fun structureReceiptForExcel(rawReceiptText: String): String? {
@@ -453,40 +510,269 @@ class MultiAiResearchEngine(
     if (clean.isBlank()) return null
     val systemPrompt =
       "Extract expense line items from the receipt text. Output one line per expense using exact pipe format: Date | Merchant | Category | Amount | Notes. Use plain text only with no markdown or headers."
-    return runCatching {
-      querySecurityGrounded(
+    return try {
+      queryFirebaseWithFallback(
+        primaryModel = MODEL_GEMINI_FLASH,
         systemInstruction = systemPrompt,
         prompt = clean,
-        useGoogleSearch = false,
       )
-    }.getOrNull()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Receipt structuring failed", e)
+      null
+    }
   }
 
-  private suspend fun queryAngle(
-    geminiKey: String,
-    fallbackPollinationsModel: String,
+  private suspend fun queryGeminiFlash(
+    question: String,
+    systemInstruction: String,
+    onLiveStatus: (String) -> Unit,
+  ): ResearchResult {
+    onLiveStatus("Querying Gemini 3.8 Flash…")
+    val answer =
+      queryFirebaseWithFallback(
+        primaryModel = MODEL_GEMINI_FLASH,
+        systemInstruction = systemInstruction,
+        prompt = question,
+      )
+    return ResearchResult(
+      text = answer,
+      isBeastReport = false,
+      attributionTags = listOf("GEMINI 3.8 FLASH"),
+    )
+  }
+
+  private suspend fun queryGeminiThinking(
+    question: String,
+    systemInstruction: String,
+    onLiveStatus: (String) -> Unit,
+  ): ResearchResult {
+    onLiveStatus("Reasoning with Gemini 3.8 Thinking…")
+    val reasoningSystem =
+      "$systemInstruction\n\nThink step by step, verify logic and edge cases thoroughly, and give a clear, structured, accurate answer."
+    val answer =
+      queryFirebaseWithFallback(
+        primaryModel = MODEL_GEMINI_FLASH,
+        systemInstruction = reasoningSystem,
+        prompt = question,
+      )
+    return ResearchResult(
+      text = answer,
+      isBeastReport = false,
+      attributionTags = listOf("GEMINI 3.8 • THINKING"),
+    )
+  }
+
+  private suspend fun queryPerplexityOrSearch(
+    keys: FreeAiKeys,
+    question: String,
+    systemInstruction: String,
+    onLiveStatus: (String) -> Unit,
+  ): ResearchResult {
+    if (keys.hasPerplexityKey) {
+      onLiveStatus("Searching live web with Perplexity Sonar…")
+      val direct =
+        try {
+          callPerplexitySonar(
+            apiKey = keys.perplexityKey,
+            prompt = question,
+            systemInstruction = systemInstruction,
+          )
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "Perplexity key failed, falling back to Gemini 3.8 Flash", e)
+          null
+        }
+      if (!direct.isNullOrBlank()) {
+        return ResearchResult(
+          text = direct,
+          isBeastReport = false,
+          attributionTags = listOf("PERPLEXITY SONAR • LIVE WEB"),
+        )
+      }
+    }
+
+    onLiveStatus("Researching with Gemini 3.8 Flash…")
+    val answer =
+      queryFirebaseWithFallback(
+        primaryModel = MODEL_GEMINI_FLASH,
+        systemInstruction = systemInstruction,
+        prompt = question,
+      )
+    return ResearchResult(
+      text = answer,
+      isBeastReport = false,
+      attributionTags = listOf("GEMINI 3.8 FLASH • RESEARCH"),
+    )
+  }
+
+  private suspend fun queryDeepSeekR1(
+    keys: FreeAiKeys,
+    question: String,
+    systemInstruction: String,
+    onLiveStatus: (String) -> Unit,
+  ): ResearchResult {
+    if (keys.hasOpenRouterOrGroqKey) {
+      onLiveStatus("Reasoning step-by-step with DeepSeek R1…")
+      val direct =
+        try {
+          callOpenAiCompatible(
+            endpoint =
+              if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
+              else "https://openrouter.ai/api/v1/chat/completions",
+            apiKey = keys.openRouterOrGroqKey,
+            isOpenRouter = !keys.isGroqKey,
+            modelId =
+              if (keys.isGroqKey) "deepseek-r1-distill-llama-70b"
+              else "deepseek/deepseek-r1:free",
+            systemInstruction = systemInstruction,
+            prompt = question,
+          )
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "OpenRouter/Groq DeepSeek failed, falling back to Gemini 3.8 Flash", e)
+          null
+        }
+      if (!direct.isNullOrBlank()) {
+        return ResearchResult(
+          text = direct,
+          isBeastReport = false,
+          attributionTags = listOf("DEEPSEEK R1 • CHAIN OF THOUGHT"),
+        )
+      }
+    }
+
+    onLiveStatus("Reasoning step-by-step with Gemini 3.8…")
+    val answer =
+      queryFirebaseWithFallback(
+        primaryModel = MODEL_GEMINI_FLASH,
+        systemInstruction =
+          "$systemInstruction\n\nProvide careful step-by-step logical and mathematical reasoning.",
+        prompt = question,
+      )
+    return ResearchResult(
+      text = answer,
+      isBeastReport = false,
+      attributionTags = listOf("GEMINI 3.8 • REASONING"),
+    )
+  }
+
+  private suspend fun queryLlamaOrLite(
+    keys: FreeAiKeys,
+    question: String,
+    systemInstruction: String,
+    onLiveStatus: (String) -> Unit,
+  ): ResearchResult {
+    if (keys.hasOpenRouterOrGroqKey) {
+      onLiveStatus("Running Llama 3.3 70B…")
+      val direct =
+        try {
+          callOpenAiCompatible(
+            endpoint =
+              if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
+              else "https://openrouter.ai/api/v1/chat/completions",
+            apiKey = keys.openRouterOrGroqKey,
+            isOpenRouter = !keys.isGroqKey,
+            modelId =
+              if (keys.isGroqKey) "llama-3.3-70b-versatile"
+              else "meta-llama/llama-3.3-70b-instruct:free",
+            systemInstruction = systemInstruction,
+            prompt = question,
+          )
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "OpenRouter/Groq Llama failed, falling back to Gemini 3.5 Flash-Lite", e)
+          null
+        }
+      if (!direct.isNullOrBlank()) {
+        return ResearchResult(
+          text = direct,
+          isBeastReport = false,
+          attributionTags =
+            listOf(if (keys.isGroqKey) "LLAMA 3.3 70B • GROQ" else "LLAMA 3.3 70B"),
+        )
+      }
+    }
+
+    onLiveStatus("Running Gemini 3.5 Flash-Lite…")
+    val answer =
+      queryFirebaseWithFallback(
+        primaryModel = MODEL_GEMINI_LITE,
+        systemInstruction = systemInstruction,
+        prompt = question,
+      )
+    return ResearchResult(
+      text = answer,
+      isBeastReport = false,
+      attributionTags = listOf("GEMINI 3.5 FLASH-LITE"),
+    )
+  }
+
+  private suspend fun queryFirebaseWithFallback(
+    primaryModel: String,
     systemInstruction: String,
     prompt: String,
-    useGoogleSearch: Boolean,
   ): String {
-    if (geminiKey.isNotBlank()) {
-      val geminiAttempt =
-        runCatching {
-          callGeminiApi(
-            apiKey = geminiKey,
-            modelId = "gemini-2.5-flash",
-            systemInstruction = systemInstruction,
-            prompt = prompt,
-            useGoogleSearch = useGoogleSearch,
-          )
-        }.getOrNull()
-      if (!geminiAttempt.isNullOrBlank()) return geminiAttempt
+    val secondaryModel =
+      if (primaryModel == MODEL_GEMINI_FLASH) MODEL_GEMINI_LITE else MODEL_GEMINI_FLASH
+
+    return try {
+      callFirebaseAi(
+        modelId = primaryModel,
+        systemInstruction = systemInstruction,
+        prompt = prompt,
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (primaryErr: Exception) {
+      Log.e(TAG, "Firebase AI call failed for $primaryModel, retrying with $secondaryModel", primaryErr)
+      try {
+        callFirebaseAi(
+          modelId = secondaryModel,
+          systemInstruction = systemInstruction,
+          prompt = prompt,
+        )
+      } catch (e: CancellationException) {
+        throw e
+      } catch (fallbackErr: Exception) {
+        Log.e(TAG, "Firebase AI fallback failed for $secondaryModel", fallbackErr)
+        throw fallbackErr
+      }
     }
-    return callPollinations(
-      modelId = fallbackPollinationsModel,
-      systemInstruction = systemInstruction,
-      prompt = prompt,
-    )
+  }
+
+  private suspend fun callFirebaseAi(
+    modelId: String,
+    systemInstruction: String,
+    prompt: String,
+  ): String {
+    val model =
+      if (systemInstruction.isBlank()) {
+        if (modelId == MODEL_GEMINI_LITE) defaultLiteModel else defaultFlashModel
+      } else {
+        Firebase.ai.generativeModel(
+          modelName = modelId,
+          systemInstruction = content { text(systemInstruction) },
+        )
+      }
+
+    return try {
+      val response =
+        withTimeout(AI_TIMEOUT_MS) {
+          model.generateContent(prompt)
+        }
+      response.text?.trim()?.takeIf { it.isNotEmpty() }
+        ?: throw IOException("Model returned an empty response.")
+    } catch (e: TimeoutCancellationException) {
+      Log.e(TAG, "Firebase AI timed out after ${AI_TIMEOUT_MS / 1000}s for $modelId", e)
+      throw IOException("AI request timed out after 60 seconds. Please try again.", e)
+    } catch (e: CancellationException) {
+      throw e
+    }
   }
 
   private fun buildEffectiveSystemPrompt(
@@ -512,272 +798,6 @@ class MultiAiResearchEngine(
       }
     }
   }
-
-  private suspend fun queryGemini25Flash(
-    geminiKey: String,
-    question: String,
-    systemInstruction: String,
-    onLiveStatus: (String) -> Unit,
-  ): ResearchResult {
-    val answer =
-      if (geminiKey.isNotBlank()) {
-        onLiveStatus("Querying Gemini 2.5 Flash…")
-        runCatching {
-          callGeminiApi(
-            apiKey = geminiKey,
-            modelId = "gemini-2.5-flash",
-            systemInstruction = systemInstruction,
-            prompt = question,
-            useGoogleSearch = false,
-          )
-        }.getOrElse {
-          onLiveStatus("Routing Gemini 2.5 Flash via Pollinations…")
-          callPollinations("gemini", systemInstruction, question)
-        }
-      } else {
-        onLiveStatus("Querying Gemini 2.5 Flash…")
-        callPollinations("gemini", systemInstruction, question)
-      }
-
-    return ResearchResult(
-      text = answer,
-      isBeastReport = false,
-      attributionTags = listOf("GEMINI 2.5 FLASH"),
-    )
-  }
-
-  private suspend fun queryGemini25Pro(
-    geminiKey: String,
-    question: String,
-    systemInstruction: String,
-    onLiveStatus: (String) -> Unit,
-  ): ResearchResult {
-    val answer =
-      if (geminiKey.isNotBlank()) {
-        onLiveStatus("Reasoning with Gemini 2.5 Pro…")
-        runCatching {
-          callGeminiApi(
-            apiKey = geminiKey,
-            modelId = "gemini-2.5-pro",
-            systemInstruction = systemInstruction,
-            prompt = question,
-            useGoogleSearch = false,
-          )
-        }.getOrElse {
-          onLiveStatus("Routing Gemini 2.5 Pro reasoning…")
-          callPollinations("gemini-thinking", systemInstruction, question)
-        }
-      } else {
-        onLiveStatus("Reasoning with Gemini 2.5 Pro…")
-        callPollinations("gemini-thinking", systemInstruction, question)
-      }
-
-    return ResearchResult(
-      text = answer,
-      isBeastReport = false,
-      attributionTags = listOf("GEMINI 2.5 PRO • THINKING"),
-    )
-  }
-
-  private suspend fun queryPerplexityOrSearch(
-    keys: FreeAiKeys,
-    geminiKey: String,
-    question: String,
-    systemInstruction: String,
-    onLiveStatus: (String) -> Unit,
-  ): ResearchResult {
-    if (keys.hasPerplexityKey) {
-      onLiveStatus("Searching live web with Perplexity Sonar…")
-      val direct =
-        runCatching {
-          callPerplexitySonar(
-            apiKey = keys.perplexityKey,
-            prompt = question,
-            systemInstruction = systemInstruction,
-          )
-        }.getOrNull()
-      if (!direct.isNullOrBlank()) {
-        return ResearchResult(
-          text = direct,
-          isBeastReport = false,
-          attributionTags = listOf("PERPLEXITY SONAR • LIVE WEB"),
-        )
-      }
-    }
-
-    if (geminiKey.isNotBlank()) {
-      onLiveStatus("Grounding live web search with Google Search…")
-      val grounded =
-        runCatching {
-          callGeminiApi(
-            apiKey = geminiKey,
-            modelId = "gemini-2.5-flash",
-            systemInstruction = systemInstruction,
-            prompt = question,
-            useGoogleSearch = true,
-          )
-        }.getOrNull()
-      if (!grounded.isNullOrBlank()) {
-        return ResearchResult(
-          text = grounded,
-          isBeastReport = false,
-          attributionTags = listOf("LIVE WEB • GOOGLE SEARCH"),
-        )
-      }
-    }
-
-    onLiveStatus("Searching live web via SearchGPT…")
-    val searchAnswer = callPollinations("searchgpt", systemInstruction, question)
-    return ResearchResult(
-      text = searchAnswer,
-      isBeastReport = false,
-      attributionTags = listOf("PERPLEXITY / SEARCHGPT • LIVE WEB"),
-    )
-  }
-
-  private suspend fun queryDeepSeekR1(
-    keys: FreeAiKeys,
-    question: String,
-    systemInstruction: String,
-    onLiveStatus: (String) -> Unit,
-  ): ResearchResult {
-    if (keys.hasOpenRouterOrGroqKey) {
-      onLiveStatus("Reasoning step-by-step with DeepSeek R1…")
-      val direct =
-        runCatching {
-          callOpenAiCompatible(
-            endpoint =
-              if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
-              else "https://openrouter.ai/api/v1/chat/completions",
-            apiKey = keys.openRouterOrGroqKey,
-            isOpenRouter = !keys.isGroqKey,
-            modelId =
-              if (keys.isGroqKey) "deepseek-r1-distill-llama-70b"
-              else "deepseek/deepseek-r1:free",
-            systemInstruction = systemInstruction,
-            prompt = question,
-          )
-        }.getOrNull()
-      if (!direct.isNullOrBlank()) {
-        return ResearchResult(
-          text = direct,
-          isBeastReport = false,
-          attributionTags = listOf("DEEPSEEK R1 • CHAIN OF THOUGHT"),
-        )
-      }
-    }
-
-    onLiveStatus("Reasoning step-by-step with DeepSeek R1…")
-    val answer = callPollinations("deepseek-reasoning", systemInstruction, question)
-    return ResearchResult(
-      text = answer,
-      isBeastReport = false,
-      attributionTags = listOf("DEEPSEEK R1 • REASONING"),
-    )
-  }
-
-  private suspend fun queryLlama33(
-    keys: FreeAiKeys,
-    question: String,
-    systemInstruction: String,
-    onLiveStatus: (String) -> Unit,
-  ): ResearchResult {
-    if (keys.hasOpenRouterOrGroqKey) {
-      onLiveStatus("Running Llama 3.3 70B…")
-      val direct =
-        runCatching {
-          callOpenAiCompatible(
-            endpoint =
-              if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
-              else "https://openrouter.ai/api/v1/chat/completions",
-            apiKey = keys.openRouterOrGroqKey,
-            isOpenRouter = !keys.isGroqKey,
-            modelId =
-              if (keys.isGroqKey) "llama-3.3-70b-versatile"
-              else "meta-llama/llama-3.3-70b-instruct:free",
-            systemInstruction = systemInstruction,
-            prompt = question,
-          )
-        }.getOrNull()
-      if (!direct.isNullOrBlank()) {
-        return ResearchResult(
-          text = direct,
-          isBeastReport = false,
-          attributionTags =
-            listOf(if (keys.isGroqKey) "LLAMA 3.3 70B • GROQ" else "LLAMA 3.3 70B"),
-        )
-      }
-    }
-
-    onLiveStatus("Running Llama 3.3 70B…")
-    val answer = callPollinations("llama", systemInstruction, question)
-    return ResearchResult(
-      text = answer,
-      isBeastReport = false,
-      attributionTags = listOf("LLAMA 3.3 70B"),
-    )
-  }
-
-  private suspend fun callGeminiApi(
-    apiKey: String,
-    modelId: String,
-    systemInstruction: String,
-    prompt: String,
-    useGoogleSearch: Boolean,
-  ): String =
-    withContext(Dispatchers.IO) {
-      val payload =
-        JSONObject().apply {
-          if (systemInstruction.isNotBlank()) {
-            put(
-              "systemInstruction",
-              JSONObject().put(
-                "parts",
-                JSONArray().put(JSONObject().put("text", systemInstruction)),
-              ),
-            )
-          }
-          put(
-            "contents",
-            JSONArray().put(
-              JSONObject().put(
-                "parts",
-                JSONArray().put(JSONObject().put("text", prompt)),
-              ),
-            ),
-          )
-          if (useGoogleSearch) {
-            put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-          }
-        }
-
-      val url =
-        "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
-      val request =
-        Request.Builder()
-          .url(url)
-          .post(payload.toString().toRequestBody("application/json".toMediaType()))
-          .build()
-
-      client.newCall(request).execute().use { response ->
-        val raw = response.body?.string().orEmpty()
-        if (!response.isSuccessful) {
-          throw IOException("Gemini HTTP ${response.code}: ${extractErrorMessage(raw)}")
-        }
-        val json = JSONObject(raw)
-        val candidates = json.optJSONArray("candidates") ?: throw IOException("No Gemini response")
-        val first = candidates.optJSONObject(0) ?: throw IOException("Empty Gemini candidate")
-        val parts = first.optJSONObject("content")?.optJSONArray("parts")
-        val textBuilder = StringBuilder()
-        if (parts != null) {
-          for (i in 0 until parts.length()) {
-            val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
-            if (partText.isNotEmpty()) textBuilder.append(partText)
-          }
-        }
-        textBuilder.toString().trim().ifEmpty { throw IOException("Blank Gemini output") }
-      }
-    }
 
   private suspend fun callPerplexitySonar(
     apiKey: String,
@@ -886,94 +906,6 @@ class MultiAiResearchEngine(
         content.ifEmpty { throw IOException("Empty provider completion") }
       }
     }
-
-  private suspend fun callPollinations(
-    modelId: String,
-    systemInstruction: String,
-    prompt: String,
-  ): String =
-    withContext(Dispatchers.IO) {
-      val openAiAttempt =
-        runCatching { executePollinationsOpenAi(modelId, systemInstruction, prompt) }.getOrNull()
-      if (!openAiAttempt.isNullOrBlank()) return@withContext openAiAttempt
-
-      val textAttempt =
-        runCatching { executePollinationsPlain(modelId, "$systemInstruction\n\n$prompt") }.getOrNull()
-      if (!textAttempt.isNullOrBlank()) return@withContext textAttempt
-
-      runCatching { executePollinationsOpenAi("openai", systemInstruction, prompt) }.getOrNull()
-        ?.takeIf { it.isNotBlank() }
-        ?: "Could not reach the network for $modelId. Please check your connection and try again."
-    }
-
-  private fun executePollinationsOpenAi(
-    modelId: String,
-    systemInstruction: String,
-    prompt: String,
-  ): String {
-    val payload =
-      JSONObject().apply {
-        put("model", modelId)
-        put(
-          "messages",
-          JSONArray()
-            .put(JSONObject().put("role", "system").put("content", systemInstruction))
-            .put(JSONObject().put("role", "user").put("content", prompt)),
-        )
-      }
-
-    val request =
-      Request.Builder()
-        .url("https://text.pollinations.ai/openai")
-        .header("Content-Type", "application/json")
-        .post(payload.toString().toRequestBody("application/json".toMediaType()))
-        .build()
-
-    client.newCall(request).execute().use { response ->
-      val raw = response.body?.string().orEmpty().trim()
-      if (!response.isSuccessful) throw IOException("Pollinations HTTP ${response.code}")
-      return runCatching {
-        val json = JSONObject(raw)
-        json.optJSONArray("choices")
-          ?.optJSONObject(0)
-          ?.optJSONObject("message")
-          ?.optString("content")
-          .orEmpty()
-          .trim()
-      }.getOrElse { raw }.ifEmpty { raw }
-    }
-  }
-
-  private fun executePollinationsPlain(modelId: String, prompt: String): String {
-    val encodedPrompt = URLEncoder.encode(prompt.take(1800), "UTF-8")
-    val encodedModel = URLEncoder.encode(modelId, "UTF-8")
-    val url = "https://text.pollinations.ai/$encodedPrompt?model=$encodedModel"
-    val request = Request.Builder().url(url).get().build()
-
-    client.newCall(request).execute().use { response ->
-      val raw = response.body?.string().orEmpty().trim()
-      if (!response.isSuccessful) throw IOException("Pollinations GET HTTP ${response.code}")
-      return raw
-    }
-  }
-
-  private fun resolveEffectiveGeminiKey(keys: FreeAiKeys): String {
-    if (keys.hasGeminiKey) return keys.geminiKey.trim()
-    val buildApiKey =
-      readBuildConfigString("API_KEY").ifBlank { readBuildConfigString("GEMINI_API_KEY") }
-    return if (isPlaceholderKey(buildApiKey)) "" else buildApiKey
-  }
-
-  private fun readBuildConfigString(fieldName: String): String {
-    return runCatching {
-      BuildConfig::class.java.getField(fieldName).get(null) as? String ?: ""
-    }.getOrDefault("").trim()
-  }
-
-  private fun isPlaceholderKey(value: String): Boolean {
-    if (value.isBlank()) return true
-    return value == "MY_GEMINI_API_KEY" || value.startsWith("YOUR_", ignoreCase = true)
-  }
 
   private fun extractErrorMessage(rawBody: String): String {
     return runCatching {

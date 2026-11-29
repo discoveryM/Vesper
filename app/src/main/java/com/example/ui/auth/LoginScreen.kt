@@ -1,8 +1,10 @@
 package com.example.ui.auth
 
+import android.app.Activity
 import android.content.Context
-import android.content.MutableContextWrapper
+import android.content.ContextWrapper
 import android.util.Base64
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -17,11 +19,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
@@ -79,7 +84,7 @@ import com.example.R
 import com.example.ui.theme.VesperTheme
 import com.example.ui.theme.VesperTokens
 import com.example.ui.theme.hairlineBorder
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import java.security.SecureRandom
@@ -166,27 +171,35 @@ fun LoginScreen(
     if (isAuthenticating) return
     errorMessage = null
 
-    if (WEB_CLIENT_ID == "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com" || WEB_CLIENT_ID.isBlank()) {
+    val clientId =
+      try {
+        context.getString(R.string.default_web_client_id)
+      } catch (_: Exception) {
+        WEB_CLIENT_ID
+      }
+    if (clientId == "YOUR_GOOGLE_WEB_CLIENT_ID" || clientId.isBlank()) {
       errorMessage = context.getString(R.string.login_web_client_id_hint)
+      return
+    }
+    val activity = context.findActivity()
+    if (activity == null) {
+      errorMessage = "Unable to open Google Sign-In from current context."
       return
     }
 
     isAuthenticating = true
     coroutineScope.launch {
       try {
-        val credentialManager = CredentialManager.create(context)
-        val googleIdOption =
-          GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
-            .setAutoSelectEnabled(false)
-            .setServerClientId(WEB_CLIENT_ID)
+        val credentialManager = CredentialManager.create(activity)
+        val signInOption =
+          GetSignInWithGoogleOption.Builder(serverClientId = clientId)
             .setNonce(generateSecureRandomNonce())
             .build()
 
-        val request = GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
+        val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
         val result =
           credentialManager.getCredential(
-            context = MutableContextWrapper(context),
+            context = activity,
             request = request,
           )
 
@@ -216,13 +229,17 @@ fun LoginScreen(
         } else {
           errorMessage = "Unsupported credential type returned."
         }
-      } catch (_: GetCredentialCancellationException) {
+      } catch (e: GetCredentialCancellationException) {
+        Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
         errorMessage = "Sign-in cancelled."
-      } catch (_: NoCredentialException) {
-        errorMessage = "No Google account available on this device."
+      } catch (e: NoCredentialException) {
+        Log.w("Auth", "NoCredentialException during Google Sign-In: ${e.message}", e)
+        errorMessage = "No Google account found in Play Services. Check account sync or continue as Guest."
       } catch (e: GoogleIdTokenParsingException) {
+        Log.e("Auth", "Google ID token parsing failed", e)
         errorMessage = e.localizedMessage ?: "Unable to parse Google ID token."
       } catch (e: GetCredentialException) {
+        Log.e("Auth", "Google authentication failed: ${e.type} - ${e.message}", e)
         errorMessage = e.localizedMessage ?: "Google authentication failed."
       } finally {
         isAuthenticating = false
@@ -333,6 +350,7 @@ fun LoginScreen(
           onClick = ::handleGoogleSignIn,
           enabled = !isAuthenticating,
           shape = CircleShape,
+          contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
           colors =
             ButtonDefaults.buttonColors(
               containerColor = tokens.textPrimary,
@@ -344,7 +362,7 @@ fun LoginScreen(
           modifier =
             Modifier
               .fillMaxWidth()
-              .height(54.dp)
+              .heightIn(min = 54.dp)
               .testTag("google_sign_in_button"),
         ) {
           if (isAuthenticating) {
@@ -357,6 +375,8 @@ fun LoginScreen(
             Text(
               text = stringResource(R.string.login_signing_in),
               style = MaterialTheme.typography.labelLarge,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           } else {
             GoogleGVectorIcon(modifier = Modifier.size(18.dp))
@@ -364,6 +384,8 @@ fun LoginScreen(
             Text(
               text = stringResource(R.string.login_continue_google),
               style = MaterialTheme.typography.labelLarge,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
@@ -493,6 +515,13 @@ private fun GoogleGVectorIcon(modifier: Modifier = Modifier) {
     )
   }
 }
+
+private tailrec fun Context.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+  }
 
 private fun generateSecureRandomNonce(byteLength: Int = 32): String {
   val randomBytes = ByteArray(byteLength)

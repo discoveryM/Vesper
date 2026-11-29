@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-vesper-ef8aaa26-b727-4bf6-9919-c17e5cbddbd7</string>
+    <string name="recaptcha_site_key" translatable="false">6LceSDguAAAAAGoYdF8v1b7AY7yYC_EtJ1ee6FnX</string>
+</resources>

@@ -38,11 +38,11 @@ class ExampleUnitTest {
     assertEquals(6, FreeAiModel.entries.size)
     assertEquals(
       listOf(
-        "Gemini 2.5 Flash",
-        "Gemini 2.5 Pro",
-        "Perplexity Live Search",
-        "DeepSeek R1",
-        "Llama 3.3 70B",
+        "Gemini 3.8 Flash",
+        "Gemini 3.8 Thinking",
+        "Live Web Search",
+        "DeepSeek R1 Reasoning",
+        "Fast Lite / Llama 3.3",
         "Beast All-in-One Research",
       ),
       FreeAiModel.entries.map { it.displayName },

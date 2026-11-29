@@ -56,11 +56,14 @@ import com.example.security.SecurityShieldEngine
 import com.example.security.SecurityVerdictLevel
 import com.example.vault.LocalPasswordVault
 import com.example.vault.VaultCredentialMeta
+import android.util.Log
 import com.example.voice.VesperTtsManager
 import com.example.voice.VoiceLanguageOption
 import com.example.voice.VoiceLanguageStore
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -919,28 +922,62 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                   _uiState.value.selectedModel == FreeAiModel.BEAST_MODE)
             val voiceLangHint = _uiState.value.voiceLanguage.displayLabel
             val researchResult =
-              if (useBeastMode) {
-                _uiState.update { it.copy(beastProgress = BeastStepProgress()) }
-                researchEngine.askBeastFourAngle(
-                  plainTextQuestion = effectiveQuestion,
-                  onProgress = { progress ->
-                    _uiState.update { it.copy(beastProgress = progress) }
-                  },
-                  personalContext = combinedPersonalContext,
-                  isVoiceMode = isVoiceTurn,
-                  voiceLanguageHint = voiceLangHint,
+              try {
+                if (useBeastMode) {
+                  _uiState.update { it.copy(beastProgress = BeastStepProgress()) }
+                  researchEngine.askBeastFourAngle(
+                    plainTextQuestion = effectiveQuestion,
+                    onProgress = { progress ->
+                      _uiState.update { it.copy(beastProgress = progress) }
+                    },
+                    personalContext = combinedPersonalContext,
+                    isVoiceMode = isVoiceTurn,
+                    voiceLanguageHint = voiceLangHint,
+                  )
+                } else {
+                  researchEngine.ask(
+                    plainTextQuestion = effectiveQuestion,
+                    model = _uiState.value.selectedModel,
+                    onLiveStatus = { status ->
+                      _uiState.update { it.copy(liveSynthesisStatus = status) }
+                    },
+                    personalContext = combinedPersonalContext,
+                    isVoiceMode = isVoiceTurn,
+                    voiceLanguageHint = voiceLangHint,
+                  )
+                }
+              } catch (e: TimeoutCancellationException) {
+                Log.e("HomeViewModel", "AI inference timed out", e)
+                appendAssistantMessage(
+                  threadId = threadId,
+                  titleSeed = promptText,
+                  message =
+                    ChatMessage(
+                      id = assistantMessageId,
+                      isUser = false,
+                      text = "AI request timed out after 60 seconds. Please check your connection and try again.",
+                      category = ResponseCategory.RESEARCH,
+                      attributionTags = listOf("ERROR"),
+                    ),
                 )
-              } else {
-                researchEngine.ask(
-                  plainTextQuestion = effectiveQuestion,
-                  model = _uiState.value.selectedModel,
-                  onLiveStatus = { status ->
-                    _uiState.update { it.copy(liveSynthesisStatus = status) }
-                  },
-                  personalContext = combinedPersonalContext,
-                  isVoiceMode = isVoiceTurn,
-                  voiceLanguageHint = voiceLangHint,
+                return@launch
+              } catch (e: CancellationException) {
+                throw e
+              } catch (e: Exception) {
+                Log.e("HomeViewModel", "AI inference failed", e)
+                appendAssistantMessage(
+                  threadId = threadId,
+                  titleSeed = promptText,
+                  message =
+                    ChatMessage(
+                      id = assistantMessageId,
+                      isUser = false,
+                      text = e.localizedMessage ?: "AI request failed. Please check your connection and try again.",
+                      category = ResponseCategory.RESEARCH,
+                      attributionTags = listOf("ERROR"),
+                    ),
                 )
+                return@launch
               }
 
             val rawResponseText =
