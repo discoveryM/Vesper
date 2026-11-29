@@ -166,7 +166,7 @@ fun LoginScreen(
     if (isAuthenticating) return
     errorMessage = null
 
-    if (WEB_CLIENT_ID == "YOUR_GOOGLE_WEB_CLIENT_ID" || WEB_CLIENT_ID.isBlank()) {
+    if (WEB_CLIENT_ID == "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com" || WEB_CLIENT_ID.isBlank()) {
       errorMessage = context.getString(R.string.login_web_client_id_hint)
       return
     }
