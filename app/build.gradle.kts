@@ -142,3 +142,44 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }
+
+abstract class CleanDuplicateWebpIconsTask : org.gradle.api.DefaultTask() {
+  @get:org.gradle.api.tasks.Internal
+  abstract val resDirectory: org.gradle.api.file.DirectoryProperty
+
+  @org.gradle.api.tasks.TaskAction
+  fun clean() {
+    val resRoot = resDirectory.get().asFile
+    resRoot
+      .listFiles { file -> file.isDirectory && file.name.startsWith("mipmap-") }
+      ?.forEach { dir ->
+        dir
+          .listFiles { file ->
+            file.isFile && file.name.startsWith("ic_launcher") && file.name.endsWith(".webp")
+          }
+          ?.forEach { webpFile ->
+            val pngSibling = File(dir, webpFile.name.removeSuffix(".webp") + ".png")
+            if (pngSibling.exists()) {
+              webpFile.delete()
+            }
+          }
+      }
+  }
+}
+
+val cleanDuplicateLauncherWebp by
+  tasks.registering(CleanDuplicateWebpIconsTask::class) {
+    resDirectory.set(layout.projectDirectory.dir("src/main/res"))
+  }
+
+tasks.configureEach {
+  if (
+    name == "preBuild" ||
+      (name.startsWith("package") && name.endsWith("Resources")) ||
+      (name.startsWith("merge") && name.endsWith("Resources")) ||
+      (name.startsWith("map") && name.endsWith("SourceSetPaths")) ||
+      (name.startsWith("parse") && name.endsWith("LocalResources"))
+  ) {
+    dependsOn(cleanDuplicateLauncherWebp)
+  }
+}
