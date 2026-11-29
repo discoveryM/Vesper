@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import com.example.data.FreeAiKeys
 import com.example.data.FreeAiKeysStore
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.content
 import java.io.IOException
@@ -93,8 +94,9 @@ data class ResearchResult(
 
 /**
  * Multi-Provider AI Router & 4-Angle Beast Deep Research Engine.
- * Powered out-of-the-box by Firebase AI Logic (Gemini 3.8 Flash & 3.5 Flash-Lite) with zero API key
- * required, and optionally upgrades to Perplexity / OpenRouter / Groq endpoints when saved.
+ * Uses Firebase AI Logic (Gemini 3.8 Flash & 3.5 Flash-Lite) with zero API key when Firebase is
+ * configured in the APK, and seamlessly supports user-entered API keys (Gemini / Perplexity /
+ * OpenRouter / Groq) in Settings -> AI Providers even when google-services.json is absent.
  * Strict Privacy Firewall: sends ONLY plain-text questions (never local URIs, apps, or passwords).
  */
 class MultiAiResearchEngine(
@@ -113,6 +115,10 @@ class MultiAiResearchEngine(
 
   private val defaultLiteModel by lazy {
     Firebase.ai.generativeModel(modelName = MODEL_GEMINI_LITE)
+  }
+
+  private fun isFirebaseAvailable(): Boolean {
+    return runCatching { FirebaseApp.getInstance() }.isSuccess
   }
 
   suspend fun ask(
@@ -135,10 +141,10 @@ class MultiAiResearchEngine(
 
     return when (model) {
       FreeAiModel.GEMINI_2_5_FLASH ->
-        queryGeminiFlash(sanitizedQuestion, effectiveSystem, onLiveStatus)
+        queryGeminiFlash(keys, sanitizedQuestion, effectiveSystem, onLiveStatus)
 
       FreeAiModel.GEMINI_2_5_PRO ->
-        queryGeminiThinking(sanitizedQuestion, effectiveSystem, onLiveStatus)
+        queryGeminiThinking(keys, sanitizedQuestion, effectiveSystem, onLiveStatus)
 
       FreeAiModel.PERPLEXITY_LIVE_SEARCH ->
         queryPerplexityOrSearch(keys, sanitizedQuestion, effectiveSystem, onLiveStatus)
@@ -161,7 +167,7 @@ class MultiAiResearchEngine(
   }
 
   /**
-   * 4-Angle Parallel Deep Research + 5th Master Synthesis Call powered by Firebase AI Logic.
+   * 4-Angle Parallel Deep Research + 5th Master Synthesis Call.
    */
   suspend fun askBeastFourAngle(
     plainTextQuestion: String,
@@ -201,8 +207,9 @@ class MultiAiResearchEngine(
     val overviewDeferred = async {
       val result =
         try {
-          queryFirebaseWithFallback(
-            primaryModel = MODEL_GEMINI_FLASH,
+          queryBestAvailableAi(
+            keys = keys,
+            primaryFirebaseModel = MODEL_GEMINI_FLASH,
             systemInstruction =
               "You are Vesper (Overview Research Engine). Provide a comprehensive structural overview of the topic: core concepts, key components, historical or domain context, and primary takeaways.",
             prompt = question,
@@ -231,19 +238,23 @@ class MultiAiResearchEngine(
             } catch (e: CancellationException) {
               throw e
             } catch (_: Exception) {
-              queryFirebaseWithFallback(
-                primaryModel = MODEL_GEMINI_FLASH,
+              queryBestAvailableAi(
+                keys = keys,
+                primaryFirebaseModel = MODEL_GEMINI_FLASH,
                 systemInstruction =
                   "You are Vesper (Live Web Research Engine). Provide verified facts, recent developments, concrete details, and practical references.",
                 prompt = question,
+                useGoogleSearchIfKey = true,
               )
             }
           } else {
-            queryFirebaseWithFallback(
-              primaryModel = MODEL_GEMINI_FLASH,
+            queryBestAvailableAi(
+              keys = keys,
+              primaryFirebaseModel = MODEL_GEMINI_FLASH,
               systemInstruction =
                 "You are Vesper (Live Web Research Engine). Provide verified facts, recent developments, concrete details, and practical references.",
               prompt = question,
+              useGoogleSearchIfKey = true,
             )
           }
         } catch (e: CancellationException) {
@@ -277,16 +288,18 @@ class MultiAiResearchEngine(
             } catch (e: CancellationException) {
               throw e
             } catch (_: Exception) {
-              queryFirebaseWithFallback(
-                primaryModel = MODEL_GEMINI_FLASH,
+              queryBestAvailableAi(
+                keys = keys,
+                primaryFirebaseModel = MODEL_GEMINI_FLASH,
                 systemInstruction =
                   "You are Vesper (Technical Reasoning Engine). Break down step-by-step technical mechanics, underlying architecture or math, rigorous reasoning, and edge cases.",
                 prompt = question,
               )
             }
           } else {
-            queryFirebaseWithFallback(
-              primaryModel = MODEL_GEMINI_FLASH,
+            queryBestAvailableAi(
+              keys = keys,
+              primaryFirebaseModel = MODEL_GEMINI_FLASH,
               systemInstruction =
                 "You are Vesper (Technical Reasoning Engine). Break down step-by-step technical mechanics, underlying architecture or math, rigorous reasoning, and edge cases.",
               prompt = question,
@@ -305,8 +318,9 @@ class MultiAiResearchEngine(
     val critiqueDeferred = async {
       val result =
         try {
-          queryFirebaseWithFallback(
-            primaryModel = MODEL_GEMINI_LITE,
+          queryBestAvailableAi(
+            keys = keys,
+            primaryFirebaseModel = MODEL_GEMINI_LITE,
             systemInstruction =
               "You are Vesper (Critical Perspectives Engine). Identify strong counterarguments, hidden limitations, failure modes, trade-offs, and credible alternative perspectives.",
             prompt = question,
@@ -361,8 +375,9 @@ class MultiAiResearchEngine(
 
     val masterReport =
       try {
-        queryFirebaseWithFallback(
-          primaryModel = MODEL_GEMINI_FLASH,
+        queryBestAvailableAi(
+          keys = keys,
+          primaryFirebaseModel = MODEL_GEMINI_FLASH,
           systemInstruction = synthesisSystem,
           prompt = synthesisInput,
         )
@@ -413,13 +428,13 @@ class MultiAiResearchEngine(
           } catch (e: CancellationException) {
             throw e
           } catch (_: Exception) {
-            queryFirebaseWithFallback(MODEL_GEMINI_FLASH, systemInstruction, prompt)
+            queryBestAvailableAi(keys, MODEL_GEMINI_FLASH, systemInstruction, prompt, useGoogleSearchIfKey = true)
           }
         } else {
-          queryFirebaseWithFallback(MODEL_GEMINI_FLASH, systemInstruction, prompt)
+          queryBestAvailableAi(keys, MODEL_GEMINI_FLASH, systemInstruction, prompt, useGoogleSearchIfKey = true)
         }
 
-      1 -> queryFirebaseWithFallback(MODEL_GEMINI_FLASH, systemInstruction, prompt)
+      1 -> queryBestAvailableAi(keys, MODEL_GEMINI_FLASH, systemInstruction, prompt)
 
       2 ->
         if (keys.hasOpenRouterOrGroqKey) {
@@ -439,10 +454,10 @@ class MultiAiResearchEngine(
           } catch (e: CancellationException) {
             throw e
           } catch (_: Exception) {
-            queryFirebaseWithFallback(MODEL_GEMINI_LITE, systemInstruction, prompt)
+            queryBestAvailableAi(keys, MODEL_GEMINI_LITE, systemInstruction, prompt)
           }
         } else {
-          queryFirebaseWithFallback(MODEL_GEMINI_LITE, systemInstruction, prompt)
+          queryBestAvailableAi(keys, MODEL_GEMINI_LITE, systemInstruction, prompt)
         }
 
       else ->
@@ -463,10 +478,10 @@ class MultiAiResearchEngine(
           } catch (e: CancellationException) {
             throw e
           } catch (_: Exception) {
-            queryFirebaseWithFallback(MODEL_GEMINI_FLASH, systemInstruction, prompt)
+            queryBestAvailableAi(keys, MODEL_GEMINI_FLASH, systemInstruction, prompt)
           }
         } else {
-          queryFirebaseWithFallback(MODEL_GEMINI_FLASH, systemInstruction, prompt)
+          queryBestAvailableAi(keys, MODEL_GEMINI_FLASH, systemInstruction, prompt)
         }
     }
   }
@@ -476,10 +491,13 @@ class MultiAiResearchEngine(
     prompt: String,
     useGoogleSearch: Boolean = true,
   ): String {
-    return queryFirebaseWithFallback(
-      primaryModel = MODEL_GEMINI_FLASH,
+    val keys = keysStore.getKeys()
+    return queryBestAvailableAi(
+      keys = keys,
+      primaryFirebaseModel = MODEL_GEMINI_FLASH,
       systemInstruction = systemInstruction,
       prompt = prompt,
+      useGoogleSearchIfKey = useGoogleSearch,
     )
   }
 
@@ -489,11 +507,13 @@ class MultiAiResearchEngine(
   ): String {
     val cleanUtterance = sanitizePlainTextQuestion(utterance)
     if (cleanUtterance.isBlank()) return ""
+    val keys = keysStore.getKeys()
     val systemPrompt =
       "You are a real-time speech translator. Translate the user's spoken phrase accurately into $targetLanguageLabel. Output ONLY the natural translated text with zero explanations, notes, or quotation marks."
     return try {
-      queryFirebaseWithFallback(
-        primaryModel = MODEL_GEMINI_LITE,
+      queryBestAvailableAi(
+        keys = keys,
+        primaryFirebaseModel = MODEL_GEMINI_LITE,
         systemInstruction = systemPrompt,
         prompt = cleanUtterance,
       ).trim()
@@ -508,11 +528,13 @@ class MultiAiResearchEngine(
   internal suspend fun structureReceiptForExcel(rawReceiptText: String): String? {
     val clean = sanitizePlainTextQuestion(rawReceiptText)
     if (clean.isBlank()) return null
+    val keys = keysStore.getKeys()
     val systemPrompt =
       "Extract expense line items from the receipt text. Output one line per expense using exact pipe format: Date | Merchant | Category | Amount | Notes. Use plain text only with no markdown or headers."
     return try {
-      queryFirebaseWithFallback(
-        primaryModel = MODEL_GEMINI_FLASH,
+      queryBestAvailableAi(
+        keys = keys,
+        primaryFirebaseModel = MODEL_GEMINI_FLASH,
         systemInstruction = systemPrompt,
         prompt = clean,
       )
@@ -525,14 +547,16 @@ class MultiAiResearchEngine(
   }
 
   private suspend fun queryGeminiFlash(
+    keys: FreeAiKeys,
     question: String,
     systemInstruction: String,
     onLiveStatus: (String) -> Unit,
   ): ResearchResult {
     onLiveStatus("Querying Gemini 3.8 Flash…")
     val answer =
-      queryFirebaseWithFallback(
-        primaryModel = MODEL_GEMINI_FLASH,
+      queryBestAvailableAi(
+        keys = keys,
+        primaryFirebaseModel = MODEL_GEMINI_FLASH,
         systemInstruction = systemInstruction,
         prompt = question,
       )
@@ -544,6 +568,7 @@ class MultiAiResearchEngine(
   }
 
   private suspend fun queryGeminiThinking(
+    keys: FreeAiKeys,
     question: String,
     systemInstruction: String,
     onLiveStatus: (String) -> Unit,
@@ -552,8 +577,9 @@ class MultiAiResearchEngine(
     val reasoningSystem =
       "$systemInstruction\n\nThink step by step, verify logic and edge cases thoroughly, and give a clear, structured, accurate answer."
     val answer =
-      queryFirebaseWithFallback(
-        primaryModel = MODEL_GEMINI_FLASH,
+      queryBestAvailableAi(
+        keys = keys,
+        primaryFirebaseModel = MODEL_GEMINI_FLASH,
         systemInstruction = reasoningSystem,
         prompt = question,
       )
@@ -582,7 +608,7 @@ class MultiAiResearchEngine(
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
-          Log.w(TAG, "Perplexity key failed, falling back to Gemini 3.8 Flash", e)
+          Log.w(TAG, "Perplexity key failed, falling back", e)
           null
         }
       if (!direct.isNullOrBlank()) {
@@ -596,10 +622,12 @@ class MultiAiResearchEngine(
 
     onLiveStatus("Researching with Gemini 3.8 Flash…")
     val answer =
-      queryFirebaseWithFallback(
-        primaryModel = MODEL_GEMINI_FLASH,
+      queryBestAvailableAi(
+        keys = keys,
+        primaryFirebaseModel = MODEL_GEMINI_FLASH,
         systemInstruction = systemInstruction,
         prompt = question,
+        useGoogleSearchIfKey = true,
       )
     return ResearchResult(
       text = answer,
@@ -633,7 +661,7 @@ class MultiAiResearchEngine(
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
-          Log.w(TAG, "OpenRouter/Groq DeepSeek failed, falling back to Gemini 3.8 Flash", e)
+          Log.w(TAG, "OpenRouter/Groq DeepSeek failed, falling back", e)
           null
         }
       if (!direct.isNullOrBlank()) {
@@ -647,8 +675,9 @@ class MultiAiResearchEngine(
 
     onLiveStatus("Reasoning step-by-step with Gemini 3.8…")
     val answer =
-      queryFirebaseWithFallback(
-        primaryModel = MODEL_GEMINI_FLASH,
+      queryBestAvailableAi(
+        keys = keys,
+        primaryFirebaseModel = MODEL_GEMINI_FLASH,
         systemInstruction =
           "$systemInstruction\n\nProvide careful step-by-step logical and mathematical reasoning.",
         prompt = question,
@@ -685,7 +714,7 @@ class MultiAiResearchEngine(
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
-          Log.w(TAG, "OpenRouter/Groq Llama failed, falling back to Gemini 3.5 Flash-Lite", e)
+          Log.w(TAG, "OpenRouter/Groq Llama failed, falling back", e)
           null
         }
       if (!direct.isNullOrBlank()) {
@@ -700,8 +729,9 @@ class MultiAiResearchEngine(
 
     onLiveStatus("Running Gemini 3.5 Flash-Lite…")
     val answer =
-      queryFirebaseWithFallback(
-        primaryModel = MODEL_GEMINI_LITE,
+      queryBestAvailableAi(
+        keys = keys,
+        primaryFirebaseModel = MODEL_GEMINI_LITE,
         systemInstruction = systemInstruction,
         prompt = question,
       )
@@ -710,6 +740,116 @@ class MultiAiResearchEngine(
       isBeastReport = false,
       attributionTags = listOf("GEMINI 3.5 FLASH-LITE"),
     )
+  }
+
+  /**
+   * Routes AI calls intelligently:
+   * 1. If FirebaseApp is initialized (google-services.json packaged), uses Firebase AI Logic (`Firebase.ai`).
+   * 2. If user entered an optional key in Settings -> AI Providers (Gemini / OpenRouter / Groq / Perplexity),
+   *    routes via their key (either as primary when Firebase isn't packaged or as fallback).
+   * 3. If neither FirebaseApp nor an optional key is configured in a standalone GitHub build, gives
+   *    clear instructions without throwing a raw FirebaseApp initialization crash.
+   */
+  private suspend fun queryBestAvailableAi(
+    keys: FreeAiKeys,
+    primaryFirebaseModel: String,
+    systemInstruction: String,
+    prompt: String,
+    useGoogleSearchIfKey: Boolean = false,
+  ): String {
+    if (isFirebaseAvailable()) {
+      return try {
+        queryFirebaseWithFallback(
+          primaryModel = primaryFirebaseModel,
+          systemInstruction = systemInstruction,
+          prompt = prompt,
+        )
+      } catch (e: CancellationException) {
+        throw e
+      } catch (firebaseErr: Exception) {
+        tryOptionalUserKeys(keys, systemInstruction, prompt, useGoogleSearchIfKey)
+          ?: throw firebaseErr
+      }
+    }
+
+    // FirebaseApp is not initialized (e.g. APK built on GitHub without app/google-services.json).
+    val userKeyResult = tryOptionalUserKeys(keys, systemInstruction, prompt, useGoogleSearchIfKey)
+    if (userKeyResult != null) return userKeyResult
+
+    throw IOException(
+      "AI setup is incomplete in this APK build (app/google-services.json was not included). " +
+        "To fix this without a Firebase account: either download the APK directly from AI Studio, " +
+        "or paste a free Google Gemini / Groq / OpenRouter API key in Menu -> Settings -> AI Providers.",
+    )
+  }
+
+  private suspend fun tryOptionalUserKeys(
+    keys: FreeAiKeys,
+    systemInstruction: String,
+    prompt: String,
+    useGoogleSearchIfKey: Boolean,
+  ): String? {
+    if (keys.hasGeminiKey) {
+      val direct =
+        try {
+          callGeminiUserKeyApi(
+            apiKey = keys.geminiKey.trim(),
+            modelId = "gemini-2.5-flash",
+            systemInstruction = systemInstruction,
+            prompt = prompt,
+            useGoogleSearch = useGoogleSearchIfKey,
+          )
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "Optional Gemini key call failed", e)
+          null
+        }
+      if (!direct.isNullOrBlank()) return direct
+    }
+
+    if (keys.hasOpenRouterOrGroqKey) {
+      val direct =
+        try {
+          callOpenAiCompatible(
+            endpoint =
+              if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
+              else "https://openrouter.ai/api/v1/chat/completions",
+            apiKey = keys.openRouterOrGroqKey,
+            isOpenRouter = !keys.isGroqKey,
+            modelId =
+              if (keys.isGroqKey) "llama-3.3-70b-versatile"
+              else "meta-llama/llama-3.3-70b-instruct:free",
+            systemInstruction = systemInstruction,
+            prompt = prompt,
+          )
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "Optional OpenRouter/Groq key call failed", e)
+          null
+        }
+      if (!direct.isNullOrBlank()) return direct
+    }
+
+    if (keys.hasPerplexityKey) {
+      val direct =
+        try {
+          callPerplexitySonar(
+            apiKey = keys.perplexityKey,
+            prompt = prompt,
+            systemInstruction = systemInstruction,
+          )
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "Optional Perplexity key call failed", e)
+          null
+        }
+      if (!direct.isNullOrBlank()) return direct
+    }
+
+    return null
   }
 
   private suspend fun queryFirebaseWithFallback(
@@ -798,6 +938,67 @@ class MultiAiResearchEngine(
       }
     }
   }
+
+  private suspend fun callGeminiUserKeyApi(
+    apiKey: String,
+    modelId: String,
+    systemInstruction: String,
+    prompt: String,
+    useGoogleSearch: Boolean,
+  ): String =
+    withContext(Dispatchers.IO) {
+      val payload =
+        JSONObject().apply {
+          if (systemInstruction.isNotBlank()) {
+            put(
+              "systemInstruction",
+              JSONObject().put(
+                "parts",
+                JSONArray().put(JSONObject().put("text", systemInstruction)),
+              ),
+            )
+          }
+          put(
+            "contents",
+            JSONArray().put(
+              JSONObject().put(
+                "parts",
+                JSONArray().put(JSONObject().put("text", prompt)),
+              ),
+            ),
+          )
+          if (useGoogleSearch) {
+            put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+          }
+        }
+
+      val url =
+        "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
+      val request =
+        Request.Builder()
+          .url(url)
+          .post(payload.toString().toRequestBody("application/json".toMediaType()))
+          .build()
+
+      client.newCall(request).execute().use { response ->
+        val raw = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+          throw IOException("Gemini HTTP ${response.code}: ${extractErrorMessage(raw)}")
+        }
+        val json = JSONObject(raw)
+        val candidates = json.optJSONArray("candidates") ?: throw IOException("No Gemini response")
+        val first = candidates.optJSONObject(0) ?: throw IOException("Empty Gemini candidate")
+        val parts = first.optJSONObject("content")?.optJSONArray("parts")
+        val textBuilder = StringBuilder()
+        if (parts != null) {
+          for (i in 0 until parts.length()) {
+            val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
+            if (partText.isNotEmpty()) textBuilder.append(partText)
+          }
+        }
+        textBuilder.toString().trim().ifEmpty { throw IOException("Blank Gemini output") }
+      }
+    }
 
   private suspend fun callPerplexitySonar(
     apiKey: String,

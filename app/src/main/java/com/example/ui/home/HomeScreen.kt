@@ -862,13 +862,14 @@ private fun VesperTopBar(
   var modelMenuExpanded by remember { mutableStateOf(false) }
   var avatarMenuExpanded by remember { mutableStateOf(false) }
 
-  Box(
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
     modifier =
       Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 12.dp),
   ) {
     IconButton(
       onClick = onOpenDrawer,
-      modifier = Modifier.align(Alignment.CenterStart).size(48.dp).testTag("menu_button"),
+      modifier = Modifier.size(48.dp).testTag("menu_button"),
     ) {
       Canvas(modifier = Modifier.size(20.dp)) {
         val stroke = 1.75.dp.toPx()
@@ -889,8 +890,11 @@ private fun VesperTopBar(
       }
     }
 
-    // Center: Free Multi-LLM Selector Pill (defaults to "Gemini 2.5 Flash ▾")
-    Box(modifier = Modifier.align(Alignment.Center)) {
+    // Center: Free Multi-LLM Selector Pill
+    Box(
+      contentAlignment = Alignment.Center,
+      modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+    ) {
       val isBeast = selectedModel == FreeAiModel.BEAST_MODE
       Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -917,6 +921,8 @@ private fun VesperTopBar(
           style = MaterialTheme.typography.labelLarge,
           color = tokens.textPrimary,
           maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
         )
         Icon(
           imageVector = Icons.Outlined.KeyboardArrowDown,
@@ -978,7 +984,6 @@ private fun VesperTopBar(
 
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      modifier = Modifier.align(Alignment.CenterEnd),
     ) {
       IconButton(
         onClick = onPrivacyClick,
