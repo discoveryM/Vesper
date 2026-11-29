@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -28,24 +29,32 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,6 +72,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -72,6 +82,10 @@ import com.example.resolver.AppResolutionResult
 import com.example.resolver.SmartAppResolver
 import com.example.ui.theme.VesperTokens
 import com.example.ui.theme.capsuleHairlineBorder
+import com.example.ui.theme.hairlineBorder
+import com.example.voice.VesperVoiceLanguageDetector
+import com.example.voice.VoiceLanguageOption
+import com.example.voice.VoiceLanguageStore
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -86,8 +100,10 @@ private enum class OverlayPhase {
 }
 
 /**
- * Compact obsidian bottom-sheet overlay triggered by Power button or Volume hardware hold.
- * Enforces strict zero-idle microphone teardown immediately on final speech or dismissal.
+ * Compact obsidian bottom-sheet Voice Mode overlay triggered by Power button or Volume hardware hold.
+ * Includes a live top language selector pill ("Auto-Detect", "Hindi (hi-IN)", "English (en-IN)",
+ * "Assamese (as-IN)", "Bengali (bn-IN)", "Spanish (es-ES)") that dynamically updates
+ * SpeechRecognizer recognition.lang while enforcing zero-idle microphone teardown.
  */
 @Composable
 fun AssistantOverlaySheet(
@@ -102,12 +118,16 @@ fun AssistantOverlaySheet(
     SmartAppResolver(context.applicationContext, appVaultStore)
   }
 
+  var selectedLanguage by remember {
+    mutableStateOf(VoiceLanguageStore.getSelected(context))
+  }
+  var languageMenuExpanded by remember { mutableStateOf(false) }
   var phase by remember { mutableStateOf(OverlayPhase.LISTENING) }
   var partialTranscript by remember { mutableStateOf("") }
   var statusNote by remember { mutableStateOf<String?>(null) }
   var rmsLevel by remember { mutableFloatStateOf(0.15f) }
   var recognizerRef by remember { mutableStateOf<SpeechRecognizer?>(null) }
-  var restartAttempt by remember { mutableStateOf(0) }
+  var restartAttempt by remember { mutableIntStateOf(0) }
 
   fun releaseMicrophoneImmediately() {
     recognizerRef?.let { recognizer ->
@@ -119,7 +139,7 @@ fun AssistantOverlaySheet(
     rmsLevel = 0f
   }
 
-  fun startCapture(preferOffline: Boolean) {
+  fun startCapture(preferOffline: Boolean, languageOption: VoiceLanguageOption = selectedLanguage) {
     releaseMicrophoneImmediately()
     if (!SpeechRecognizer.isRecognitionAvailable(context)) {
       phase = OverlayPhase.ERROR_RETRY
@@ -154,15 +174,18 @@ fun AssistantOverlaySheet(
 
         override fun onError(error: Int) {
           releaseMicrophoneImmediately()
+          val languageUnavailable =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+              error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
           val offlineFault =
             preferOffline &&
-              (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+              (languageUnavailable ||
                 error == SpeechRecognizer.ERROR_SERVER ||
                 error == SpeechRecognizer.ERROR_NETWORK ||
                 error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
           if (offlineFault) {
-            // Graceful fallback to standard system SpeechRecognizer if offline pack is missing
-            startCapture(preferOffline = false)
+            // Graceful fallback to online SpeechRecognizer if regional offline pack is absent
+            startCapture(preferOffline = false, languageOption = languageOption)
             return
           }
           phase = OverlayPhase.ERROR_RETRY
@@ -223,6 +246,7 @@ fun AssistantOverlaySheet(
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        VesperVoiceLanguageDetector.applyRecognizerLanguage(this, languageOption)
         if (preferOffline) {
           putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
@@ -232,7 +256,7 @@ fun AssistantOverlaySheet(
       .onFailure {
         releaseMicrophoneImmediately()
         if (preferOffline) {
-          startCapture(preferOffline = false)
+          startCapture(preferOffline = false, languageOption = languageOption)
         } else {
           phase = OverlayPhase.ERROR_RETRY
           statusNote = "Unable to start microphone capture."
@@ -249,12 +273,12 @@ fun AssistantOverlaySheet(
       }
     }
 
-  LaunchedEffect(restartAttempt) {
+  LaunchedEffect(restartAttempt, selectedLanguage) {
     val hasMicPermission =
       ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
     if (hasMicPermission) {
-      startCapture(preferOffline = true)
+      startCapture(preferOffline = true, languageOption = selectedLanguage)
     } else {
       phase = OverlayPhase.NEEDS_MIC_PERMISSION
       micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -305,12 +329,92 @@ fun AssistantOverlaySheet(
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 18.dp),
       ) {
-        // Header Row: Minimal brand label + Close Button
+        // Header Row: Live Language Selector Pill at top + Close Button
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
           modifier = Modifier.fillMaxWidth(),
         ) {
+          Box {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier =
+                Modifier
+                  .minimumInteractiveComponentSize()
+                  .clip(CircleShape)
+                  .background(tokens.userBubble)
+                  .hairlineBorder(CircleShape, tokens.capsuleBorder)
+                  .clickable(role = Role.Button) { languageMenuExpanded = true }
+                  .padding(horizontal = 12.dp, vertical = 7.dp)
+                  .testTag("voice_language_selector_pill"),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Language,
+                contentDescription = stringResource(R.string.cd_select_voice_language),
+                tint = tokens.accentSilverBlue,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = selectedLanguage.displayLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = tokens.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Icon(
+                imageVector = Icons.Outlined.KeyboardArrowDown,
+                contentDescription = null,
+                tint = tokens.textSecondary,
+                modifier = Modifier.size(15.dp),
+              )
+            }
+
+            DropdownMenu(
+              expanded = languageMenuExpanded,
+              onDismissRequest = { languageMenuExpanded = false },
+              offset = DpOffset(0.dp, 6.dp),
+              containerColor = tokens.elevatedSurface,
+              shape = RoundedCornerShape(16.dp),
+              modifier =
+                Modifier
+                  .width(220.dp)
+                  .hairlineBorder(RoundedCornerShape(16.dp), tokens.capsuleBorder),
+            ) {
+              VoiceLanguageOption.entries.forEach { option ->
+                val active = option == selectedLanguage
+                DropdownMenuItem(
+                  onClick = {
+                    languageMenuExpanded = false
+                    if (option != selectedLanguage) {
+                      VoiceLanguageStore.setSelected(context, option)
+                      selectedLanguage = option
+                      restartAttempt++
+                    }
+                  },
+                  modifier = Modifier.testTag("voice_lang_option_${option.name.lowercase()}"),
+                  text = {
+                    Text(
+                      text = option.displayLabel,
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = if (active) tokens.accentSilverBlue else tokens.textPrimary,
+                    )
+                  },
+                  trailingIcon = {
+                    if (active) {
+                      Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = tokens.accentSilverBlue,
+                        modifier = Modifier.size(16.dp),
+                      )
+                    }
+                  },
+                )
+              }
+            }
+          }
+
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -325,30 +429,24 @@ fun AssistantOverlaySheet(
                     else tokens.statusGreen,
                   ),
             )
-            Text(
-              text = "VESPER • ZERO IDLE MIC",
-              style = MaterialTheme.typography.labelSmall,
-              color = tokens.textSecondary,
-            )
-          }
-
-          IconButton(
-            onClick = {
-              releaseMicrophoneImmediately()
-              onDismiss()
-            },
-            modifier = Modifier.size(48.dp).testTag("overlay_close_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Outlined.Close,
-              contentDescription = stringResource(R.string.cd_close_overlay),
-              tint = tokens.textSecondary,
-              modifier = Modifier.size(18.dp),
-            )
+            IconButton(
+              onClick = {
+                releaseMicrophoneImmediately()
+                onDismiss()
+              },
+              modifier = Modifier.size(48.dp).testTag("overlay_close_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = stringResource(R.string.cd_close_overlay),
+                tint = tokens.textSecondary,
+                modifier = Modifier.size(18.dp),
+              )
+            }
           }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         when (phase) {
           OverlayPhase.LISTENING, OverlayPhase.RESOLVING -> {

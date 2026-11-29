@@ -1,6 +1,7 @@
 package com.example.hardware
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
@@ -274,6 +276,15 @@ class VesperHardwareService : AccessibilityService() {
 }
 
 fun isVesperAccessibilityEnabled(context: Context): Boolean {
+  val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+  val enabledByManager =
+    am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+      ?.any { info ->
+        val si = info.resolveInfo?.serviceInfo
+        si?.packageName == context.packageName && si.name == VesperHardwareService::class.java.name
+      } == true
+  if (enabledByManager) return true
+
   val expected = ComponentName(context, VesperHardwareService::class.java).flattenToString()
   val enabledServices =
     Settings.Secure.getString(

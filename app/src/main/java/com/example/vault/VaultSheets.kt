@@ -1,5 +1,6 @@
 package com.example.vault
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -222,7 +223,7 @@ fun VaultHubBottomSheet(
   onDismiss: () -> Unit,
 ) {
   val tokens = VesperTokens.colors
-  val activity = LocalContext.current as? FragmentActivity
+  val activity = LocalActivity.current as? FragmentActivity
   var activeTab by remember { mutableStateOf(VaultTab.CONNECTED_APPS) }
   var searchQuery by remember { mutableStateOf("") }
   var revealedCredId by remember { mutableStateOf<String?>(null) }

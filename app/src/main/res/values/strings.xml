@@ -26,6 +26,14 @@
     <string name="tag_research">RESEARCH</string>
     <string name="tag_beast_research">BEAST DEEP RESEARCH</string>
     <string name="tag_processing">SYNTHESIZING</string>
+    <string name="beast_toggle_label">Beast Research</string>
+    <string name="beast_step_overview">1. Overview</string>
+    <string name="beast_step_live_web">2. Live Web</string>
+    <string name="beast_step_deep_logic">3. Deep Logic</string>
+    <string name="beast_step_critique">4. Critique</string>
+    <string name="beast_synthesizing_report">Synthesizing Master Report…</string>
+    <string name="beast_view_raw_perspectives">▼ View 4 Raw Perspectives</string>
+    <string name="beast_hide_raw_perspectives">▲ Hide 4 Raw Perspectives</string>
     <string name="cd_copy_response">Copy response</string>
     <string name="cd_speak_response">Speak response</string>
     <string name="speaking_response">Reading aloud…</string>
@@ -50,13 +58,39 @@
     <string name="drawer_brand_title">VESPER</string>
     <string name="drawer_new_chat">New Chat</string>
     <string name="drawer_recent_threads">RECENT THREADS</string>
-    <string name="drawer_hardware_triggers">HARDWARE BUTTON TRIGGERS</string>
-    <string name="drawer_enable_power_launch">Enable Power Button Launch</string>
-    <string name="drawer_enable_volume_trigger">Enable Volume Button Trigger</string>
-    <string name="drawer_volume_hint">Hold Volume Down (750ms) or Volume Up + Down (3s)</string>
     <string name="drawer_vault_connected_apps">Vault &amp; Connected Apps</string>
-    <string name="drawer_free_ai_keys">Free AI Keys</string>
+    <string name="drawer_settings">Settings</string>
     <string name="drawer_sign_out">Sign Out</string>
+
+    <!-- Settings & AI Providers -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_advanced_features_title">Advanced Features</string>
+    <string name="settings_advanced_features_subtitle">Hyper Mode, Phone Control &amp; Cross-App Automation</string>
+    <string name="settings_volume_shortcut_title">Volume Button Shortcut</string>
+    <string name="settings_volume_shortcut_subtitle">Hold Volume Down anywhere to wake Vesper</string>
+    <string name="settings_ai_providers_title">AI Providers</string>
+    <string name="settings_ai_providers_subtitle">Zero-key routing active • Optional free API keys</string>
+    <string name="settings_vault_title">Vault &amp; Connected Apps</string>
+    <string name="settings_vault_subtitle">Manage allowed apps &amp; encrypted saved logins</string>
+    <string name="settings_help_title">Help</string>
+    <string name="settings_help_subtitle">Raise a complaint</string>
+
+    <!-- Help & Support Complaint Form -->
+    <string name="help_support_title">Help &amp; Support</string>
+    <string name="help_describe_problem_label">Describe the problem</string>
+    <string name="help_describe_problem_hint">Tell us what happened or what isn\'t working…</string>
+    <string name="help_attach_image_label">Attach a screenshot or photo (optional)</string>
+    <string name="help_attach_image_placeholder">Tap to select an image</string>
+    <string name="help_submit_form">Submit Form</string>
+    <string name="help_submitting">Submitting...</string>
+    <string name="help_submitted_confirmation">Complaint submitted. Thank you!</string>
+
+    <!-- Direct Volume Shortcut Setup Popup -->
+    <string name="volume_popup_title">Enable Volume Voice Launch</string>
+    <string name="volume_popup_subtitle">Hold Volume Down anywhere on your phone to wake Vesper instantly—with zero background mic usage.</string>
+    <string name="volume_popup_primary_cta">Open Direct Setting</string>
+    <string name="volume_popup_secondary_cta">Maybe Later</string>
+    <string name="volume_shortcut_active_banner">Volume Down voice shortcut active</string>
 
     <!-- Vault & Connected Apps Screen -->
     <string name="vault_apps_title">Vault &amp; Connected Apps</string>
@@ -64,12 +98,14 @@
     <string name="vault_apps_search_hint">Search installed apps…</string>
     <string name="vault_apps_empty">No matching installed apps found</string>
 
-    <!-- Free AI Keys Sheet -->
-    <string name="keys_title">Free AI Keys</string>
-    <string name="keys_subtitle">Zero credit card required. Stored in hardware-backed EncryptedSharedPreferences.</string>
-    <string name="keys_gemini_label">Google AI Studio (Gemini) Key</string>
+    <!-- AI Providers Sheet -->
+    <string name="keys_title">AI Providers</string>
+    <string name="keys_subtitle">All 6 AI engines work out of the box with zero keys. Add optional free keys below for direct API speed and higher rate limits.</string>
+    <string name="keys_gemini_label">Google Gemini API Key (Optional)</string>
     <string name="keys_gemini_hint">AIza…</string>
-    <string name="keys_openrouter_label">OpenRouter / Groq Free Key</string>
+    <string name="keys_perplexity_label">Perplexity API Key (Optional)</string>
+    <string name="keys_perplexity_hint">pplx-…</string>
+    <string name="keys_openrouter_label">OpenRouter / Groq Free Key (Optional)</string>
     <string name="keys_openrouter_hint">sk-or-… or gsk_…</string>
     <string name="keys_save">Save Encrypted Keys</string>
     <string name="keys_clear">Clear Keys</string>
@@ -83,6 +119,7 @@
     <string name="overlay_grant_mic">Allow Mic</string>
     <string name="overlay_retry">Tap to listen</string>
     <string name="cd_close_overlay">Close voice overlay</string>
+    <string name="cd_select_voice_language">Select voice language</string>
 
     <!-- Phase 5: Save Once Password Vault & Automation -->
     <string name="save_once_title">Save %1$s Login Once</string>
@@ -99,4 +136,113 @@
     <string name="vault_biometric_lock_desc">Verify fingerprint, face, or PIN before filling passwords</string>
     <string name="vault_empty_logins">No saved logins yet. Save an account once to automate future logins.</string>
     <string name="vault_toggle_password_visibility">Toggle password visibility</string>
+
+    <!-- Advanced Features, Hyper Mode & Deliverable Bridge -->
+    <string name="notification_listener_label">Vesper Message Reader</string>
+    <string name="advanced_features_title">Advanced Features</string>
+    <string name="advanced_features_subtitle">Hyper Mode, Phone Control &amp; Cross-App Automation</string>
+    <string name="advanced_enable_hyper_mode">Enable Hyper Mode</string>
+    <string name="advanced_enable_hyper_mode_desc">Enable cross-app phone control, local DM reading &amp; automated file handoffs.</string>
+    <string name="perm_status_active">Active</string>
+    <string name="perm_status_setup_needed">Setup Needed</string>
+    <string name="perm_grant_button">Grant Permission</string>
+    <string name="perm_phone_control_title">Phone Control (Accessibility Service)</string>
+    <string name="perm_phone_control_desc">Tap, type &amp; navigate in WhatsApp, Instagram &amp; apps.</string>
+    <string name="perm_message_reader_title">Message Reader (Notification Access)</string>
+    <string name="perm_message_reader_desc">Read incoming WhatsApp &amp; Instagram DM notifications locally.</string>
+    <string name="perm_background_exec_title">Background Execution (Battery Unrestricted)</string>
+    <string name="perm_background_exec_desc">Keep Vesper running in the background for complex tasks.</string>
+    <string name="perm_file_bridge_title">App &amp; File Bridge</string>
+    <string name="perm_file_bridge_desc">Auto-attach generated .pptx, .xlsx, and portfolio files.</string>
+    <string name="restricted_guide_title">Restricted Settings Guide</string>
+    <string name="restricted_guide_body">For APK installs on Android 13+, if a permission toggle is disabled, tap Open App Info below → tap ⋮ (top right) → select \"Allow restricted settings\".</string>
+    <string name="restricted_guide_cta">Open App Info</string>
+
+    <string name="hyper_banner_message">⚡ Use Hyper Mode for complex tasks and automated command sharing on apps.</string>
+    <string name="hyper_banner_try_now">Try Now</string>
+    <string name="hyper_banner_later">Later</string>
+    <string name="hyper_banner_later_hint">Turn on anytime in ☰ Menu → Settings → Advanced Features.</string>
+
+    <string name="deliverable_ready_badge">DELIVERABLE READY</string>
+    <string name="deliverable_action_open">Open</string>
+    <string name="deliverable_action_email">Email</string>
+    <string name="deliverable_action_whatsapp">WhatsApp</string>
+    <string name="deliverable_open_failed">No compatible viewer app found on this device.</string>
+
+    <!-- Vesper Caller ID & 4-AI Spam Guard -->
+    <string name="caller_id_service_label">Vesper Caller ID &amp; Spam Guard</string>
+    <string name="caller_id_banner_message">🛡️ Enable Vesper Caller ID &amp; Spam Guard to identify unknown numbers with 4-AI Deep Research.</string>
+    <string name="caller_id_banner_enable_now">Enable Now</string>
+    <string name="caller_id_banner_later">Later</string>
+    <string name="caller_id_banner_later_hint">You can turn this on anytime in ☰ Menu → Settings → Advanced Features.</string>
+
+    <string name="caller_id_card_title">Live Caller ID &amp; Spam Guard</string>
+    <string name="caller_id_card_subtitle">4-AI Deep Research pop-up banner for unknown calls &amp; numbers</string>
+    <string name="caller_id_grant_permission">Grant Caller ID Permission</string>
+    <string name="caller_id_simulate_call">Simulate Incoming Unknown Call</string>
+
+    <string name="caller_id_scanning">Analyzing number…</string>
+    <string name="caller_id_pill_safe">Safe</string>
+    <string name="caller_id_pill_official">Official</string>
+    <string name="caller_id_pill_spam">Hyper Spam</string>
+    <string name="caller_id_no_email_linked">No email linked</string>
+    <string name="cd_close_caller_id">Close Caller ID banner</string>
+    <string name="cd_verified_official">Verified official entity</string>
+
+    <!-- About Vesper, AI Accuracy Footer & Medical Safety Notice -->
+    <string name="settings_about_title">Vesper</string>
+    <string name="settings_about_version">Version 1.0.0</string>
+    <string name="settings_about_tagline">Personal AI Assistant</string>
+    <string name="ai_accuracy_disclaimer">AI can sometimes commit mistakes, so double-check important messages.</string>
+    <string name="medical_safety_notice">⚕️ This is for educational purposes only. For medical requirements, ask a physician or healthcare professional.</string>
+
+    <!-- Personal Intelligence -->
+    <string name="settings_personal_intelligence_title">Personal Intelligence</string>
+    <string name="settings_personal_intelligence_subtitle">Memories, past chats &amp; connected context</string>
+    <string name="personal_intel_title">Personal Intelligence</string>
+    <string name="personal_intel_subtitle">Vesper learns your preferences, projects, devices &amp; goals across chats.</string>
+    <string name="personal_intel_master_toggle">Enable Personal Intelligence</string>
+    <string name="personal_intel_master_desc">Remember helpful facts and personalize answers automatically</string>
+    <string name="personal_intel_past_chats">Use Past Chat History</string>
+    <string name="personal_intel_past_chats_desc">Reference recent threads so you never repeat yourself</string>
+    <string name="personal_intel_gmail_files">Use Connected Gmail &amp; Files Context</string>
+    <string name="personal_intel_gmail_files_desc">Include local Gmail previews and generated .pptx / .xlsx files</string>
+    <string name="personal_intel_memories_header">What Vesper Remembers About You</string>
+    <string name="personal_intel_add_hint">+ Add Custom Fact (e.g., I use a Pixel 9 Pro)</string>
+    <string name="personal_intel_add_cta">Add</string>
+    <string name="personal_intel_clear_all">Clear All Memories</string>
+    <string name="personal_intel_empty">No saved memories yet. Share preferences in chat or add a custom fact above.</string>
+    <string name="personal_intel_saved_pill">Saved to Personal Intelligence</string>
+    <string name="personal_intel_undo">Undo</string>
+    <string name="personal_intel_manage_all">Manage Memories</string>
+    <string name="cd_delete_memory_fact">Delete memory fact</string>
+
+    <!-- Vesper Security Shield -->
+    <string name="attach_security_scan">Scan File</string>
+    <string name="keys_safebrowsing_label">Google Safe Browsing API Key (Optional)</string>
+    <string name="keys_safebrowsing_hint">AIza…</string>
+    <string name="shield_vt_card_title">Vesper Security Shield (VirusTotal)</string>
+    <string name="shield_vt_card_subtitle">Check SHA-256 hashes of APK, ZIP, PDF &amp; EXE files against VirusTotal</string>
+    <string name="shield_vt_key_label">VirusTotal API Key (Optional)</string>
+    <string name="shield_vt_key_hint">64-character VirusTotal free API key</string>
+    <string name="shield_vt_save_key">Save VirusTotal Key</string>
+    <string name="shield_vt_saved_status">Key Active</string>
+    <string name="shield_vt_metadata_status">Metadata Mode</string>
+    <string name="shield_domain_breakdown_label">DOMAIN BREAKDOWN</string>
+    <string name="shield_redirect_warning_label">REDIRECT &amp; OBFUSCATION WARNING</string>
+    <string name="shield_recommendation_label">RECOMMENDATION</string>
+    <string name="shield_sha256_label">CLIENT-SIDE SHA-256</string>
+    <string name="shield_copy_hash">Copy SHA-256 hash</string>
+    <string name="shield_detection_label">SCAN RESULT</string>
+    <string name="shield_metadata_label">FILE METADATA</string>
+    <string name="shield_upload_apk_safely_cta">Upload File Safely for SHA-256 Check</string>
+    <string name="tag_security_shield">SECURITY SHIELD</string>
+    <string name="audit_card_subtitle">4-Step Phone Security &amp; Hijack Audit</string>
+    <string name="audit_select_downloaded_apk">Select Downloaded APK</string>
+    <string name="audit_check_accessibility">Accessibility</string>
+    <string name="audit_check_notifications">Notifications</string>
+    <string name="audit_check_device_admin">Device Admin</string>
+    <string name="audit_dial_call_forwarding">Dial *#21#</string>
+    <string name="audit_check_google_devices">Linked Devices</string>
+    <string name="audit_honest_security_note">Vesper audits sideloaded apps, dangerous permissions, and file hashes. Pair with Google Play Protect for deep OS-level scanning.</string>
 </resources>
