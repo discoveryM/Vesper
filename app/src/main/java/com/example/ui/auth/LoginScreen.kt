@@ -84,6 +84,7 @@ import com.example.R
 import com.example.ui.theme.VesperTheme
 import com.example.ui.theme.VesperTokens
 import com.example.ui.theme.hairlineBorder
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
@@ -92,8 +93,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-// Replace with your Google Cloud OAuth 2.0 Web Client ID to enable live Google Sign-In.
-const val WEB_CLIENT_ID = "YOUR_GOOGLE_WEB_CLIENT_ID"
+// Fallback Google Cloud OAuth 2.0 Web Client ID when google-services.json is absent.
+const val WEB_CLIENT_ID = "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com"
 
 private val Context.vesperSessionDataStore: DataStore<Preferences> by
   preferencesDataStore(name = "vesper_user_session")
@@ -193,17 +194,34 @@ fun LoginScreen(
     coroutineScope.launch {
       try {
         val credentialManager = CredentialManager.create(activity)
+        val nonce = generateSecureRandomNonce()
         val signInOption =
           GetSignInWithGoogleOption.Builder(serverClientId = clientId)
-            .setNonce(generateSecureRandomNonce())
+            .setNonce(nonce)
             .build()
 
-        val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
         val result =
-          credentialManager.getCredential(
-            context = activity,
-            request = request,
-          )
+          try {
+            val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
+            credentialManager.getCredential(
+              context = activity,
+              request = request,
+            )
+          } catch (_: NoCredentialException) {
+            val googleIdOption =
+              GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setAutoSelectEnabled(false)
+                .setServerClientId(clientId)
+                .setNonce(nonce)
+                .build()
+            val fallbackRequest =
+              GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
+            credentialManager.getCredential(
+              context = activity,
+              request = fallbackRequest,
+            )
+          }
 
         val credential = result.credential
         if (
