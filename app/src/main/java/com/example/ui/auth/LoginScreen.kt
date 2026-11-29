@@ -171,10 +171,12 @@ fun LoginScreen(
     if (isAuthenticating) return
     errorMessage = null
 
+    val webClientResId =
+      context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
     val clientId =
-      try {
-        context.getString(R.string.default_web_client_id)
-      } catch (_: Exception) {
+      if (webClientResId != 0) {
+        context.getString(webClientResId)
+      } else {
         WEB_CLIENT_ID
       }
     if (clientId == "YOUR_GOOGLE_WEB_CLIENT_ID" || clientId.isBlank()) {
