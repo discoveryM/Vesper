@@ -11,8 +11,10 @@ import com.example.ai.BeastStepProgress
 import com.example.ai.CallerIdResearchEngine
 import com.example.ai.CallerIdResult
 import com.example.ai.FreeAiModel
+import com.example.ai.InteractiveQuizData
 import com.example.ai.MultiAiResearchEngine
 import com.example.ai.PersonalMemoryExtractor
+import com.example.ai.QuizParser
 import com.example.automation.AutomationProgressState
 import com.example.automation.ParsedAutomationWorkflow
 import com.example.automation.VesperAutomationEngine
@@ -21,12 +23,24 @@ import com.example.data.FreeAiKeys
 import com.example.data.FreeAiKeysStore
 import com.example.data.HyperModePrefs
 import com.example.data.HyperModeStore
+import com.example.data.KnowledgeVaultPrefs
+import com.example.data.KnowledgeVaultStore
 import com.example.data.PersonalIntelligencePrefs
 import com.example.data.PersonalIntelligenceStore
 import com.example.data.PersonalMemoryFact
+import com.example.data.SmartClipboardClassifier
+import com.example.data.SmartClipboardSuggestion
+import com.example.data.TaskNoteItem
+import com.example.data.TasksNotesStore
 import com.example.files.BossFileGenerator
 import com.example.files.DeliverableFileType
+import com.example.files.DocumentExporter
+import com.example.files.ExportDocFormat
+import com.example.files.ExportedDocumentResult
 import com.example.files.GeneratedDeliverable
+import com.example.hardware.DeviceHealthDiagnostics
+import com.example.hardware.DeviceHealthSnapshot
+import com.example.hardware.NetworkConnectivityMonitor
 import com.example.hardware.VesperCallScreeningService
 import com.example.hardware.VesperNotificationListenerService
 import com.example.hardware.isNotificationAccessEnabled
@@ -78,6 +92,13 @@ data class PendingBiometricWorkflow(
 )
 
 @Immutable
+data class QueuedOfflineCommand(
+  val id: String,
+  val promptText: String,
+  val isVoiceTurn: Boolean,
+)
+
+@Immutable
 data class ChatMessage(
   val id: String,
   val isUser: Boolean,
@@ -94,6 +115,9 @@ data class ChatMessage(
   val fileThreatReport: FileThreatReport? = null,
   val offerApkHashScan: Boolean = false,
   val phoneSecurityAudit: PhoneSecurityAuditReport? = null,
+  val savedTaskNote: TaskNoteItem? = null,
+  val quizData: InteractiveQuizData? = null,
+  val citedVaultDocs: List<String> = emptyList(),
 )
 
 @Immutable
@@ -138,6 +162,14 @@ data class HomeUiState(
   val activeCallerIdResult: CallerIdResult? = null,
   val personalIntelligencePrefs: PersonalIntelligencePrefs = PersonalIntelligencePrefs(),
   val voiceLanguage: VoiceLanguageOption = VoiceLanguageOption.AUTO_DETECT,
+  val isOnline: Boolean = true,
+  val queuedOfflineCommands: List<QueuedOfflineCommand> = emptyList(),
+  val knowledgeVaultPrefs: KnowledgeVaultPrefs = KnowledgeVaultPrefs(),
+  val tasksAndNotes: List<TaskNoteItem> = emptyList(),
+  val smartClipboardConsent: Boolean = false,
+  val showClipboardConsentPrompt: Boolean = false,
+  val clipboardSuggestion: SmartClipboardSuggestion? = null,
+  val deviceHealth: DeviceHealthSnapshot = DeviceHealthSnapshot(100, false, "Online", "Active", true, "0 GB", "64 GB", 0f),
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -147,12 +179,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   private val keysStore = FreeAiKeysStore(appContext)
   private val hyperModeStore = HyperModeStore(appContext)
   private val personalIntelligenceStore = PersonalIntelligenceStore(appContext)
+  private val knowledgeVaultStore = KnowledgeVaultStore(appContext)
+  private val tasksNotesStore = TasksNotesStore(appContext)
   private val passwordVault = LocalPasswordVault(appContext)
   private val resolver = SmartAppResolver(appContext, appVaultStore)
   private val researchEngine = MultiAiResearchEngine(keysStore)
   private val callerIdEngine = CallerIdResearchEngine(researchEngine)
   private val securityShieldEngine = SecurityShieldEngine(keysStore, researchEngine)
   private val ttsManager = VesperTtsManager(appContext)
+  private val connectivityMonitor = NetworkConnectivityMonitor(appContext)
 
   private val _uiState =
     MutableStateFlow(
@@ -162,6 +197,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         vaultCredentials = passwordVault.credentialsFlow.value,
         biometricLockEnabled = passwordVault.biometricLockFlow.value,
         voiceLanguage = VoiceLanguageStore.getSelected(appContext),
+        isOnline = connectivityMonitor.isOnline.value,
+        smartClipboardConsent = SmartClipboardClassifier.hasUserConsent(appContext),
+        showClipboardConsentPrompt =
+          !SmartClipboardClassifier.hasUserConsent(appContext) &&
+            !SmartClipboardClassifier.isConsentPromptDismissed(appContext),
+        deviceHealth = DeviceHealthDiagnostics.captureSnapshot(appContext),
       ),
     )
   val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -173,6 +214,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   private var hasEvaluatedInitialCallerBanner = false
   private var lastVoiceTranscript: String? = null
   private val pendingSavedFactsByMessageId = mutableMapOf<String, List<PersonalMemoryFact>>()
+  private var isFlushingOfflineQueue = false
 
   init {
     viewModelScope.launch {
@@ -243,6 +285,29 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       ttsManager.speakingMessageId.collect { speakingId ->
         _uiState.update { it.copy(speakingMessageId = speakingId) }
+      }
+    }
+    viewModelScope.launch {
+      knowledgeVaultStore.prefsFlow.collect { kvPrefs ->
+        _uiState.update { it.copy(knowledgeVaultPrefs = kvPrefs) }
+      }
+    }
+    viewModelScope.launch {
+      tasksNotesStore.itemsFlow.collect { items ->
+        _uiState.update { it.copy(tasksAndNotes = items) }
+      }
+    }
+    viewModelScope.launch {
+      connectivityMonitor.isOnline.collect { online ->
+        _uiState.update {
+          it.copy(
+            isOnline = online,
+            deviceHealth = DeviceHealthDiagnostics.captureSnapshot(appContext),
+          )
+        }
+        if (online) {
+          flushOfflineCommandQueue()
+        }
       }
     }
   }
@@ -367,6 +432,56 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
       }
     }
+
+    // Tasks & Notes Auto-Capture ("Note that...", "Save note...", "Remind me to...")
+    val extractedTaskNote =
+      if (attachment == null) TasksNotesStore.extractTaskOrNote(promptText) else null
+    if (extractedTaskNote != null) {
+      _uiState.update {
+        it.copy(
+          activeThreadId = threadId,
+          messages = it.messages + userMessage,
+          inputText = if (overrideText == null) "" else it.inputText,
+          pendingAttachment = null,
+          isListening = false,
+          isGenerating = false,
+          liveSynthesisStatus = null,
+        )
+      }
+      viewModelScope.launch {
+        val savedEntry = tasksNotesStore.addItem(extractedTaskNote.first, extractedTaskNote.second)
+        val confirmText =
+          "Added to your ${extractedTaskNote.second} list: \"${extractedTaskNote.first}\"."
+        appendAssistantMessage(
+          threadId = threadId,
+          titleSeed = "${extractedTaskNote.second} • ${extractedTaskNote.first}",
+          message =
+            ChatMessage(
+              id = assistantMessageId,
+              isUser = false,
+              text = confirmText,
+              category = ResponseCategory.LOCAL_ACTION,
+              attributionTags = listOf("TASKS & NOTES", extractedTaskNote.second.uppercase()),
+              savedTaskNote = savedEntry,
+            ),
+        )
+        if (isVoiceTurn) {
+          ttsManager.speak(
+            messageId = assistantMessageId,
+            text = confirmText,
+            selectedLanguage = _uiState.value.voiceLanguage,
+          )
+        }
+      }
+      return
+    }
+
+    val kvPrefsSnapshot = state.knowledgeVaultPrefs
+    val (vaultContext, citedVaultDocs) =
+      KnowledgeVaultStore.buildVaultSearchContext(kvPrefsSnapshot, promptText)
+    val combinedPersonalContext =
+      listOf(personalContext, vaultContext).filter { it.isNotBlank() }.joinToString("\n\n")
+    val isQuizRequest = attachment == null && QuizParser.isQuizRequest(promptText)
 
     activeRequestJob?.cancel()
     val detectedPhoneNumber =
@@ -571,21 +686,25 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             )
           }
           val structuredOutline =
-            runCatching {
-              val outlinePrompt =
-                when (bossTask.type) {
-                  DeliverableFileType.PPTX ->
-                    "Create 6 concise bullet points (1 line each, no markdown headers) for a presentation about: $promptText"
-                  DeliverableFileType.XLSX ->
-                    "Create 5 concise spreadsheet line items (1 line each, plain text) for: $promptText"
-                }
-              researchEngine.ask(
-                plainTextQuestion = outlinePrompt,
-                model = _uiState.value.selectedModel,
-                onLiveStatus = {},
-                personalContext = personalContext,
-              ).text
-            }.getOrNull()
+            if (_uiState.value.isOnline) {
+              runCatching {
+                val outlinePrompt =
+                  when (bossTask.type) {
+                    DeliverableFileType.PPTX ->
+                      "Create 6 concise bullet points (1 line each, no markdown headers) for a presentation about: $promptText"
+                    DeliverableFileType.XLSX ->
+                      "Create 5 concise spreadsheet line items (1 line each, plain text) for: $promptText"
+                  }
+                researchEngine.ask(
+                  plainTextQuestion = outlinePrompt,
+                  model = _uiState.value.selectedModel,
+                  onLiveStatus = {},
+                  personalContext = combinedPersonalContext,
+                ).text
+              }.getOrNull()
+            } else {
+              null
+            }
 
           val deliverable =
             BossFileGenerator.generateDeliverable(
@@ -641,7 +760,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }.trim()
               }
             appendAssistantMessage(
-              threadId = threadId,
+              threadId = assistantMessageId,
               titleSeed = promptText,
               message =
                 ChatMessage(
@@ -666,7 +785,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 accountHint = workflow.accountIdentifier,
               )
             if (savedCred == null) {
-              // Trigger first-time "Save [App Name] Login Once" capture sheet
               _uiState.update {
                 it.copy(
                   isGenerating = false,
@@ -748,41 +866,99 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
               return@launch
             }
 
+            // Offline Mode Handling: Serve local Knowledge Vault excerpts directly OR Queue AI prompt
+            if (!_uiState.value.isOnline) {
+              if (citedVaultDocs.isNotEmpty() && !isQuizRequest) {
+                appendAssistantMessage(
+                  threadId = threadId,
+                  titleSeed = promptText,
+                  message =
+                    ChatMessage(
+                      id = assistantMessageId,
+                      isUser = false,
+                      text = "Offline Knowledge Vault match (${citedVaultDocs.joinToString(", ")}):\n\n$vaultContext",
+                      category = ResponseCategory.LOCAL_ACTION,
+                      attributionTags = listOf("OFFLINE MODE", "KNOWLEDGE VAULT"),
+                      citedVaultDocs = citedVaultDocs,
+                    ),
+                )
+              } else {
+                val queued =
+                  QueuedOfflineCommand(
+                    id = UUID.randomUUID().toString(),
+                    promptText = promptText,
+                    isVoiceTurn = isVoiceTurn,
+                  )
+                _uiState.update {
+                  it.copy(queuedOfflineCommands = it.queuedOfflineCommands + queued)
+                }
+                appendAssistantMessage(
+                  threadId = threadId,
+                  titleSeed = promptText,
+                  message =
+                    ChatMessage(
+                      id = assistantMessageId,
+                      isUser = false,
+                      text =
+                        "Offline Mode is active. Queued this prompt (${_uiState.value.queuedOfflineCommands.size} pending) and will execute it automatically as soon as your network reconnects.",
+                      category = ResponseCategory.LOCAL_ACTION,
+                      attributionTags = listOf("OFFLINE QUEUE"),
+                    ),
+                )
+              }
+              return@launch
+            }
+
             // Phase 4 & Beast Deep Research: True Multi-Provider Router + 4-Angle Synthesis
+            val effectiveQuestion =
+              if (isQuizRequest) QuizParser.buildQuizPrompt(promptText, citedVaultDocs)
+              else promptText
             val useBeastMode =
-              _uiState.value.isBeastToggleEnabled ||
-                _uiState.value.selectedModel == FreeAiModel.BEAST_MODE
+              !isQuizRequest &&
+                (_uiState.value.isBeastToggleEnabled ||
+                  _uiState.value.selectedModel == FreeAiModel.BEAST_MODE)
             val voiceLangHint = _uiState.value.voiceLanguage.displayLabel
             val researchResult =
               if (useBeastMode) {
                 _uiState.update { it.copy(beastProgress = BeastStepProgress()) }
                 researchEngine.askBeastFourAngle(
-                  plainTextQuestion = promptText,
+                  plainTextQuestion = effectiveQuestion,
                   onProgress = { progress ->
                     _uiState.update { it.copy(beastProgress = progress) }
                   },
-                  personalContext = personalContext,
+                  personalContext = combinedPersonalContext,
                   isVoiceMode = isVoiceTurn,
                   voiceLanguageHint = voiceLangHint,
                 )
               } else {
                 researchEngine.ask(
-                  plainTextQuestion = promptText,
+                  plainTextQuestion = effectiveQuestion,
                   model = _uiState.value.selectedModel,
                   onLiveStatus = { status ->
                     _uiState.update { it.copy(liveSynthesisStatus = status) }
                   },
-                  personalContext = personalContext,
+                  personalContext = combinedPersonalContext,
                   isVoiceMode = isVoiceTurn,
                   voiceLanguageHint = voiceLangHint,
                 )
               }
 
-            val finalText =
+            val rawResponseText =
               if (isApkScam && !researchResult.text.contains("SMS", ignoreCase = true)) {
                 "Security Warning: Do NOT install unknown .apk files received on WhatsApp, Telegram, or SMS (such as wedding cards, courier updates, bank KYC, or modded apps). They frequently contain Android malware designed to steal SMS OTPs and hijack banking or messaging accounts.\n\n${researchResult.text}"
               } else {
                 researchResult.text
+              }
+
+            val (visibleText, parsedQuiz) =
+              if (isQuizRequest) {
+                QuizParser.parseQuizFromResponse(
+                  rawResponse = rawResponseText,
+                  fallbackTitle = "Practice Quiz",
+                  defaultCitation = citedVaultDocs.firstOrNull(),
+                )
+              } else {
+                rawResponseText to null
               }
 
             appendAssistantMessage(
@@ -792,24 +968,30 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 ChatMessage(
                   id = assistantMessageId,
                   isUser = false,
-                  text = finalText,
+                  text = visibleText,
                   category =
                     if (isApkScam) ResponseCategory.SECURITY_SHIELD
                     else if (researchResult.isBeastReport) ResponseCategory.BEAST_RESEARCH
                     else ResponseCategory.RESEARCH,
                   attributionTags =
-                    if (isApkScam) (listOf("SECURITY SHIELD", "APK SCAM GUARD") + researchResult.attributionTags).distinct()
-                    else researchResult.attributionTags,
+                    buildList {
+                      if (isApkScam) addAll(listOf("SECURITY SHIELD", "APK SCAM GUARD"))
+                      if (citedVaultDocs.isNotEmpty()) add("KNOWLEDGE VAULT")
+                      if (parsedQuiz != null) add("INTERACTIVE QUIZ")
+                      addAll(researchResult.attributionTags)
+                    }.distinct(),
                   rawPerspectives = researchResult.rawPerspectives,
                   isMedicalSafetyRequired =
-                    MultiAiResearchEngine.isMedicalHealthTopic(promptText, finalText),
+                    MultiAiResearchEngine.isMedicalHealthTopic(promptText, visibleText),
                   offerApkHashScan = isApkScam,
+                  quizData = parsedQuiz,
+                  citedVaultDocs = citedVaultDocs,
                 ),
             )
             if (isVoiceTurn) {
               ttsManager.speak(
                 messageId = assistantMessageId,
-                text = finalText,
+                text = visibleText,
                 selectedLanguage = _uiState.value.voiceLanguage,
               )
             }
@@ -978,6 +1160,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   override fun onCleared() {
     super.onCleared()
     ttsManager.shutdown()
+    connectivityMonitor.release()
   }
 
   fun loadInstalledAppsForVault() {
@@ -1315,6 +1498,276 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
   fun clearFreeAiKeys() {
     keysStore.clearKeys()
+  }
+
+  suspend fun translateCaptionLine(
+    text: String,
+    targetLanguage: VoiceLanguageOption,
+  ): String {
+    val label =
+      if (targetLanguage == VoiceLanguageOption.AUTO_DETECT) "English (en-IN)"
+      else targetLanguage.displayLabel
+    return researchEngine.translateLiveSpeech(text, label)
+  }
+
+  fun speakTranslatedCaption(
+    text: String,
+    targetLanguage: VoiceLanguageOption,
+  ) {
+    val effectiveLang =
+      if (targetLanguage == VoiceLanguageOption.AUTO_DETECT) VoiceLanguageOption.ENGLISH_IN
+      else targetLanguage
+    ttsManager.speak(
+      messageId = "live_caption_${System.currentTimeMillis()}",
+      text = text,
+      selectedLanguage = effectiveLang,
+    )
+  }
+
+  fun stopCaptionSpeech() {
+    ttsManager.stop()
+  }
+
+  fun saveCaptionsTranscriptToChat(
+    transcriptLines: List<String>,
+    modeLabel: String,
+  ) {
+    val cleanLines = transcriptLines.map { it.trim() }.filter { it.isNotEmpty() }
+    if (cleanLines.isEmpty()) return
+
+    val state = _uiState.value
+    val threadId = state.activeThreadId ?: UUID.randomUUID().toString()
+    val formattedBody = cleanLines.joinToString("\n")
+    val userMsg =
+      ChatMessage(
+        id = UUID.randomUUID().toString(),
+        isUser = true,
+        text = "Save $modeLabel transcript (${cleanLines.size} lines)",
+      )
+    val assistantMsg =
+      ChatMessage(
+        id = UUID.randomUUID().toString(),
+        isUser = false,
+        text = formattedBody,
+        category = ResponseCategory.LOCAL_ACTION,
+        attributionTags = listOf("LIVE CAPTIONS", modeLabel.uppercase()),
+      )
+
+    _uiState.update {
+      it.copy(
+        activeThreadId = threadId,
+        messages = it.messages + userMsg,
+      )
+    }
+    appendAssistantMessage(
+      threadId = threadId,
+      titleSeed = "Transcript • $modeLabel",
+      message = assistantMsg,
+    )
+  }
+
+  fun logReceiptToExcel(
+    rawReceiptText: String,
+    receiptImageUri: Uri?,
+  ) {
+    val trimmed = rawReceiptText.trim()
+    if (trimmed.isEmpty() && receiptImageUri == null) return
+
+    activeRequestJob?.cancel()
+    val state = _uiState.value
+    val threadId = state.activeThreadId ?: UUID.randomUUID().toString()
+    val assistantMessageId = UUID.randomUUID().toString()
+
+    activeRequestJob =
+      viewModelScope.launch {
+        val attachmentMeta =
+          receiptImageUri?.let { SmartAppResolver.resolveAttachmentMetadata(appContext, it, "image/*") }
+        val userMessage =
+          ChatMessage(
+            id = UUID.randomUUID().toString(),
+            isUser = true,
+            text =
+              if (trimmed.isNotEmpty()) "Log receipt to Excel: ${trimmed.take(120)}"
+              else "Log receipt photo to Excel (${attachmentMeta?.displayName ?: "receipt"})",
+            attachmentLabel = attachmentMeta?.displayName,
+          )
+        _uiState.update {
+          it.copy(
+            activeThreadId = threadId,
+            messages = it.messages + userMessage,
+            isGenerating = true,
+            liveSynthesisStatus = "Formatting receipt entries into Excel (.xlsx)…",
+          )
+        }
+
+        val structuredLines =
+          if (trimmed.isNotEmpty() && _uiState.value.isOnline) {
+            researchEngine.structureReceiptForExcel(trimmed)
+          } else {
+            null
+          }
+        val deliverable =
+          BossFileGenerator.generateReceiptWorkbook(
+            context = appContext,
+            rawReceiptText = trimmed,
+            attachmentName = attachmentMeta?.displayName,
+            aiStructuredLines = structuredLines,
+          )
+        appendAssistantMessage(
+          threadId = threadId,
+          titleSeed = "Expense Log • ${deliverable.fileName}",
+          message =
+            ChatMessage(
+              id = assistantMessageId,
+              isUser = false,
+              text =
+                "Logged receipt entries into ${deliverable.fileName} (${deliverable.sizeLabel}). Tap Open to view in Sheets/Excel or share directly.",
+              category = ResponseCategory.LOCAL_ACTION,
+              attributionTags = listOf("RECEIPT LOGGER", "XLSX", "VESPER INTELLIGENCE"),
+              deliverable = deliverable,
+            ),
+        )
+      }
+  }
+
+  fun toggleUseKnowledgeVault(enabled: Boolean) {
+    viewModelScope.launch { knowledgeVaultStore.setUseInChat(enabled) }
+  }
+
+  fun importKnowledgeDocument(
+    uri: Uri,
+    onResult: (String) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val imported = knowledgeVaultStore.importDocument(uri)
+      if (imported != null) {
+        onResult("Added ${imported.fileName} to Knowledge Vault.")
+      } else {
+        onResult("Supported formats: .txt, .md, and text .pdf files.")
+      }
+    }
+  }
+
+  fun deleteKnowledgeDocument(docId: String) {
+    viewModelScope.launch { knowledgeVaultStore.deleteDocument(docId) }
+  }
+
+  fun addTaskOrNote(text: String) {
+    viewModelScope.launch { tasksNotesStore.addItem(text, "Task") }
+  }
+
+  fun toggleTaskCompleted(id: String) {
+    viewModelScope.launch { tasksNotesStore.toggleCompleted(id) }
+  }
+
+  fun deleteTaskItem(id: String) {
+    viewModelScope.launch { tasksNotesStore.deleteItem(id) }
+  }
+
+  fun clearCompletedTasks() {
+    viewModelScope.launch { tasksNotesStore.clearCompleted() }
+  }
+
+  fun refreshClipboardAndDeviceHealth() {
+    val suggestion = SmartClipboardClassifier.readAndClassifyClipboard(appContext)
+    val health = DeviceHealthDiagnostics.captureSnapshot(appContext)
+    _uiState.update { state ->
+      state.copy(
+        deviceHealth = health,
+        clipboardSuggestion = suggestion,
+        smartClipboardConsent = SmartClipboardClassifier.hasUserConsent(appContext),
+      )
+    }
+  }
+
+  fun setSmartClipboardConsent(granted: Boolean) {
+    SmartClipboardClassifier.setUserConsent(appContext, granted)
+    val suggestion =
+      if (granted) SmartClipboardClassifier.readAndClassifyClipboard(appContext) else null
+    _uiState.update {
+      it.copy(
+        smartClipboardConsent = granted,
+        showClipboardConsentPrompt = false,
+        clipboardSuggestion = suggestion,
+      )
+    }
+  }
+
+  fun dismissClipboardConsentPrompt() {
+    SmartClipboardClassifier.dismissConsentPrompt(appContext)
+    _uiState.update { it.copy(showClipboardConsentPrompt = false) }
+  }
+
+  fun dismissClipboardSuggestion() {
+    _uiState.update { it.copy(clipboardSuggestion = null) }
+  }
+
+  fun runClipboardSuggestion(suggestion: SmartClipboardSuggestion) {
+    _uiState.update { it.copy(clipboardSuggestion = null) }
+    submitCommand(overrideText = suggestion.commandToRun)
+  }
+
+  fun exportMessageToFile(
+    message: ChatMessage,
+    format: ExportDocFormat,
+    onExported: (ExportedDocumentResult?) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val result =
+        runCatching {
+          DocumentExporter.exportResponse(
+            context = appContext,
+            title =
+              if (message.category == ResponseCategory.BEAST_RESEARCH) "Vesper Deep Research"
+              else "Vesper Response",
+            bodyText = message.text,
+            format = format,
+          )
+        }.getOrNull()
+      onExported(result)
+    }
+  }
+
+  private fun flushOfflineCommandQueue() {
+    if (isFlushingOfflineQueue) return
+    val pending = _uiState.value.queuedOfflineCommands
+    if (pending.isEmpty()) return
+
+    isFlushingOfflineQueue = true
+    _uiState.update { it.copy(queuedOfflineCommands = emptyList()) }
+    viewModelScope.launch {
+      try {
+        pending.forEach { queued ->
+          val res =
+            runCatching {
+              researchEngine.ask(
+                plainTextQuestion = queued.promptText,
+                model = _uiState.value.selectedModel,
+                onLiveStatus = {},
+                isVoiceMode = queued.isVoiceTurn,
+                voiceLanguageHint = _uiState.value.voiceLanguage.displayLabel,
+              )
+            }.getOrNull()
+          if (res != null) {
+            val threadId = _uiState.value.activeThreadId ?: UUID.randomUUID().toString()
+            appendAssistantMessage(
+              threadId = threadId,
+              titleSeed = "Queued • ${queued.promptText}",
+              message =
+                ChatMessage(
+                  id = UUID.randomUUID().toString(),
+                  isUser = false,
+                  text = res.text,
+                  category = ResponseCategory.RESEARCH,
+                  attributionTags = (listOf("OFFLINE QUEUE EXECUTED") + res.attributionTags).distinct(),
+                ),
+            )
+          }
+        }
+      } finally {
+        isFlushingOfflineQueue = false
+      }
+    }
   }
 
   private fun appendAssistantMessage(

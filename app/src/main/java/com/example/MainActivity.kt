@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 class MainActivity : FragmentActivity() {
 
   private var pendingVoiceCommand by mutableStateOf<String?>(null)
+  private var pendingAssistTrigger by mutableStateOf(false)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)

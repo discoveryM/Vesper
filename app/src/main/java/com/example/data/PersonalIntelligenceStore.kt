@@ -107,6 +107,12 @@ class PersonalIntelligenceStore(private val context: Context) {
     }
   }
 
+  suspend fun replaceAllMemories(memories: List<PersonalMemoryFact>) {
+    context.personalIntelligenceDataStore.edit { prefs ->
+      prefs[KEY_MEMORIES_JSON] = encodeMemories(memories.take(MAX_MEMORIES))
+    }
+  }
+
   suspend fun clearAllMemories() {
     context.personalIntelligenceDataStore.edit { prefs ->
       prefs[KEY_MEMORIES_JSON] = "[]"

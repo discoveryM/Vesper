@@ -142,6 +142,107 @@ object BossFileGenerator {
       )
     }
 
+  suspend fun generateReceiptWorkbook(
+    context: Context,
+    rawReceiptText: String,
+    attachmentName: String? = null,
+    aiStructuredLines: String? = null,
+  ): GeneratedDeliverable =
+    withContext(Dispatchers.IO) {
+      val dir = File(context.cacheDir, "vesper_captures").apply { mkdirs() }
+      val slug = extractCleanTitle(rawReceiptText.ifBlank { attachmentName.orEmpty() }, "Vesper_Receipt_Log")
+      val fileName = "${slug}_Expenses.xlsx"
+      val outFile = File(dir, fileName)
+      val rows = parseReceiptRows(rawReceiptText, attachmentName, aiStructuredLines)
+      writeValidXlsx(outFile, rows)
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+      val sizeKb = maxOf(1L, outFile.length() / 1024L)
+
+      GeneratedDeliverable(
+        fileName = fileName,
+        uri = uri,
+        type = DeliverableFileType.XLSX,
+        sizeLabel = "${sizeKb} KB",
+        previewSummary = "${rows.size - 1} receipt entries logged in Excel (.xlsx)",
+      )
+    }
+
+  internal fun parseReceiptRows(
+    rawReceiptText: String,
+    attachmentName: String? = null,
+    aiStructuredLines: String? = null,
+  ): List<List<String>> {
+    val header = listOf("Date", "Merchant", "Category", "Amount", "Notes")
+    val rows = mutableListOf(header)
+
+    val structured =
+      aiStructuredLines
+        ?.lines()
+        ?.map { it.trim() }
+        ?.filter { it.contains("|") }
+        .orEmpty()
+
+    if (structured.isNotEmpty()) {
+      structured.take(25).forEach { line ->
+        val cols = line.split("|").map { it.trim() }
+        if (cols.size >= 4) {
+          rows.add(
+            listOf(
+              cols[0].ifBlank { "Today" }.take(20),
+              cols[1].ifBlank { "Receipt Item" }.take(40),
+              cols[2].ifBlank { "Expense" }.take(24),
+              cols[3].replace(Regex("[^0-9.]"), "").ifBlank { "0.00" },
+              cols.getOrElse(4) { "" }.take(60),
+            ),
+          )
+        }
+      }
+      if (rows.size > 1) return rows
+    }
+
+    val amountRegex = Regex("(?:₹|INR|\\$|USD|EUR|€)?\\s*([0-9]+(?:\\.[0-9]{1,2})?)")
+    val lines = rawReceiptText.lines().map { it.trim() }.filter { it.isNotBlank() }
+    lines.take(20).forEach { line ->
+      val amountMatch = amountRegex.findAll(line).lastOrNull()?.groupValues?.getOrNull(1) ?: "0.00"
+      val merchant =
+        line
+          .replace(amountRegex, "")
+          .replace(Regex("[-:]+$"), "")
+          .trim()
+          .ifBlank { attachmentName ?: "Receipt Entry" }
+          .take(40)
+      val category =
+        when {
+          line.contains("uber", true) || line.contains("taxi", true) || line.contains("fuel", true) -> "Travel"
+          line.contains("coffee", true) || line.contains("cafe", true) || line.contains("lunch", true) || line.contains("dinner", true) -> "Meals"
+          line.contains("office", true) || line.contains("paper", true) || line.contains("software", true) -> "Supplies"
+          else -> "General"
+        }
+      rows.add(
+        listOf(
+          java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()),
+          merchant,
+          category,
+          amountMatch,
+          attachmentName?.let { "Source: $it" } ?: "Logged via Vesper",
+        ),
+      )
+    }
+
+    if (rows.size == 1) {
+      rows.add(
+        listOf(
+          java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()),
+          attachmentName?.substringBeforeLast('.')?.take(40) ?: "Receipt Photo",
+          "General",
+          "0.00",
+          "Attach amount details to update total",
+        ),
+      )
+    }
+    return rows
+  }
+
   fun openFile(context: Context, deliverable: GeneratedDeliverable): Boolean {
     return runCatching {
       val intent =

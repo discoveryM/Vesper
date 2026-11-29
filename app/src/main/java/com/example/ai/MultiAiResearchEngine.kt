@@ -431,6 +431,37 @@ class MultiAiResearchEngine(
     )
   }
 
+  internal suspend fun translateLiveSpeech(
+    utterance: String,
+    targetLanguageLabel: String,
+  ): String {
+    val cleanUtterance = sanitizePlainTextQuestion(utterance)
+    if (cleanUtterance.isBlank()) return ""
+    val systemPrompt =
+      "You are a real-time speech translator. Translate the user's spoken phrase accurately into $targetLanguageLabel. Output ONLY the natural translated text with zero explanations, notes, or quotation marks."
+    return runCatching {
+      querySecurityGrounded(
+        systemInstruction = systemPrompt,
+        prompt = cleanUtterance,
+        useGoogleSearch = false,
+      )
+    }.getOrDefault(cleanUtterance).trim()
+  }
+
+  internal suspend fun structureReceiptForExcel(rawReceiptText: String): String? {
+    val clean = sanitizePlainTextQuestion(rawReceiptText)
+    if (clean.isBlank()) return null
+    val systemPrompt =
+      "Extract expense line items from the receipt text. Output one line per expense using exact pipe format: Date | Merchant | Category | Amount | Notes. Use plain text only with no markdown or headers."
+    return runCatching {
+      querySecurityGrounded(
+        systemInstruction = systemPrompt,
+        prompt = clean,
+        useGoogleSearch = false,
+      )
+    }.getOrNull()
+  }
+
   private suspend fun queryAngle(
     geminiKey: String,
     fallbackPollinationsModel: String,

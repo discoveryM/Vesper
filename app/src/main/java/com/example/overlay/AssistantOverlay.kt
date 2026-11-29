@@ -38,6 +38,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -522,7 +524,89 @@ fun AssistantOverlaySheet(
           }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Quick Screen Assist Action Chips ("Ask About Screen" & "Translate Screen")
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier =
+              Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .clip(CircleShape)
+                .background(tokens.userBubble)
+                .hairlineBorder(CircleShape, tokens.capsuleBorder)
+                .clickable(role = Role.Button) {
+                  releaseMicrophoneImmediately()
+                  openVesperChatWithCommand(
+                    context = context,
+                    transcript = "Ask About Screen: Help me summarize and analyze what is currently on my screen.",
+                  )
+                  onDismiss()
+                }
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("overlay_ask_about_screen"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Search,
+              contentDescription = null,
+              tint = tokens.accentSilverBlue,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = stringResource(R.string.assist_ask_about_screen),
+              style = MaterialTheme.typography.labelMedium,
+              color = tokens.textPrimary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier =
+              Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .clip(CircleShape)
+                .background(tokens.userBubble)
+                .hairlineBorder(CircleShape, tokens.capsuleBorder)
+                .clickable(role = Role.Button) {
+                  releaseMicrophoneImmediately()
+                  openVesperChatWithCommand(
+                    context = context,
+                    transcript = "Translate Screen to ${selectedLanguage.displayLabel}: Translate text visible on screen.",
+                  )
+                  onDismiss()
+                }
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("overlay_translate_screen"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Translate,
+              contentDescription = null,
+              tint = tokens.accentSilverBlue,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = stringResource(R.string.assist_translate_screen),
+              style = MaterialTheme.typography.labelMedium,
+              color = tokens.textPrimary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
       }
     }
   }

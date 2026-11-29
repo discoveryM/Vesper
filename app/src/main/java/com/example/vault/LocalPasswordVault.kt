@@ -23,7 +23,15 @@ data class VaultCredentialMeta(
   val appLabel: String,
   val username: String,
   val updatedAtMs: Long,
-)
+  val category: String = CATEGORY_ACCOUNT,
+  val notes: String = "",
+) {
+  companion object {
+    const val CATEGORY_ACCOUNT = "Account"
+    const val CATEGORY_WIFI = "Wi-Fi"
+    const val CATEGORY_RECOVERY = "Recovery"
+  }
+}
 
 /**
  * Hardware-backed On-Device Password Vault using Android Keystore (AES256_GCM) and
@@ -45,20 +53,27 @@ class LocalPasswordVault(context: Context) {
     appLabel: String,
     username: String,
     passwordChars: CharArray,
+    category: String = VaultCredentialMeta.CATEGORY_ACCOUNT,
+    notes: String = "",
   ): VaultCredentialMeta {
     val cleanUser = username.trim()
+    val cleanLabel = appLabel.trim().ifBlank { "Credential" }
     val existing =
       _credentialsFlow.value.firstOrNull {
-        it.packageName == packageName && it.username.equals(cleanUser, ignoreCase = true)
+        it.packageName == packageName &&
+          it.username.equals(cleanUser, ignoreCase = true) &&
+          it.category == category
       }
     val id = existing?.id ?: UUID.randomUUID().toString()
     val meta =
       VaultCredentialMeta(
         id = id,
         packageName = packageName,
-        appLabel = appLabel,
+        appLabel = cleanLabel,
         username = cleanUser,
         updatedAtMs = System.currentTimeMillis(),
+        category = category,
+        notes = notes.trim(),
       )
 
     // Store secret password encrypted under dedicated key
@@ -72,6 +87,25 @@ class LocalPasswordVault(context: Context) {
     writeAllMetadata(updatedList)
     _credentialsFlow.value = updatedList
     return meta
+  }
+
+  fun saveSafeEntry(
+    category: String,
+    label: String,
+    identifier: String,
+    secretChars: CharArray,
+    notes: String = "",
+  ): VaultCredentialMeta {
+    val pkgKey =
+      "safe.${category.lowercase().replace(Regex("[^a-z0-9]"), "")}.${label.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "entry" }}"
+    return saveCredential(
+      packageName = pkgKey,
+      appLabel = label,
+      username = identifier,
+      passwordChars = secretChars,
+      category = category,
+      notes = notes,
+    )
   }
 
   fun findCredentialForApp(
@@ -123,6 +157,8 @@ class LocalPasswordVault(context: Context) {
               appLabel = obj.getString("appLabel"),
               username = obj.getString("username"),
               updatedAtMs = obj.optLong("updatedAtMs", 0L),
+              category = obj.optString("category", VaultCredentialMeta.CATEGORY_ACCOUNT),
+              notes = obj.optString("notes", ""),
             ),
           )
         }
@@ -139,7 +175,9 @@ class LocalPasswordVault(context: Context) {
           .put("packageName", item.packageName)
           .put("appLabel", item.appLabel)
           .put("username", item.username)
-          .put("updatedAtMs", item.updatedAtMs),
+          .put("updatedAtMs", item.updatedAtMs)
+          .put("category", item.category)
+          .put("notes", item.notes),
       )
     }
     prefs.edit().putString(KEY_METADATA_INDEX, array.toString()).apply()

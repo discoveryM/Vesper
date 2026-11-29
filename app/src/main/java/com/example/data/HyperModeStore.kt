@@ -20,6 +20,7 @@ data class HyperModePrefs(
   val appFileBridgeEnabled: Boolean = true,
   val callerIdGuardEnabled: Boolean = false,
   val callerIdPromptDismissed: Boolean = false,
+  val hardwareQuickTriggerEnabled: Boolean = false,
 )
 
 class HyperModeStore(private val context: Context) {
@@ -32,6 +33,7 @@ class HyperModeStore(private val context: Context) {
         appFileBridgeEnabled = prefs[KEY_APP_FILE_BRIDGE] ?: true,
         callerIdGuardEnabled = prefs[KEY_CALLER_ID_ENABLED] ?: false,
         callerIdPromptDismissed = prefs[KEY_CALLER_ID_DISMISSED] ?: false,
+        hardwareQuickTriggerEnabled = prefs[KEY_HARDWARE_QUICK_TRIGGER] ?: false,
       )
     }
 
@@ -65,11 +67,25 @@ class HyperModeStore(private val context: Context) {
     }
   }
 
-  private companion object {
-    val KEY_HYPER_ENABLED = booleanPreferencesKey("hyper_mode_enabled")
-    val KEY_HYPER_PROMPT_DISMISSED = booleanPreferencesKey("hyper_mode_prompt_dismissed")
-    val KEY_APP_FILE_BRIDGE = booleanPreferencesKey("app_file_bridge_enabled")
-    val KEY_CALLER_ID_ENABLED = booleanPreferencesKey("caller_id_guard_enabled")
-    val KEY_CALLER_ID_DISMISSED = booleanPreferencesKey("caller_id_prompt_dismissed")
+  suspend fun setHardwareQuickTriggerEnabled(enabled: Boolean) {
+    context.getSharedPreferences(HW_SHARED_PREFS, Context.MODE_PRIVATE)
+      .edit()
+      .putBoolean(KEY_SYNC_HARDWARE_QUICK_TRIGGER, enabled)
+      .apply()
+    context.hyperModeDataStore.edit { prefs ->
+      prefs[KEY_HARDWARE_QUICK_TRIGGER] = enabled
+    }
+  }
+
+  companion object {
+    const val HW_SHARED_PREFS = "vesper_hw_prefs"
+    const val KEY_SYNC_HARDWARE_QUICK_TRIGGER = "hw_quick_trigger_enabled"
+
+    private val KEY_HYPER_ENABLED = booleanPreferencesKey("hyper_mode_enabled")
+    private val KEY_HYPER_PROMPT_DISMISSED = booleanPreferencesKey("hyper_mode_prompt_dismissed")
+    private val KEY_APP_FILE_BRIDGE = booleanPreferencesKey("app_file_bridge_enabled")
+    private val KEY_CALLER_ID_ENABLED = booleanPreferencesKey("caller_id_guard_enabled")
+    private val KEY_CALLER_ID_DISMISSED = booleanPreferencesKey("caller_id_prompt_dismissed")
+    private val KEY_HARDWARE_QUICK_TRIGGER = booleanPreferencesKey("hardware_quick_trigger_enabled")
   }
 }

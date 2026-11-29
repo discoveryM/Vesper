@@ -440,5 +440,25 @@ class SmartAppResolver(
         }
       return AttachmentFile(uri = uri, displayName = name, mimeType = mime)
     }
+
+    fun launchAppByQuery(context: Context, query: String): Boolean {
+      val pm = context.packageManager
+      val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+      val resolveList = pm.queryIntentActivities(launcherIntent, 0)
+      val match = resolveList.firstOrNull { info ->
+        val label = info.loadLabel(pm)?.toString()?.lowercase().orEmpty()
+        label.contains(query.lowercase())
+      } ?: resolveList.firstOrNull { info ->
+        info.activityInfo?.packageName?.lowercase()?.contains(query.lowercase()) == true
+      }
+      return if (match != null && match.activityInfo != null) {
+        val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
+        if (intent != null) {
+          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          context.startActivity(intent)
+          true
+        } else false
+      } else false
+    }
   }
 }

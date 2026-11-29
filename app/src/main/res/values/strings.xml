@@ -245,4 +245,87 @@
     <string name="audit_dial_call_forwarding">Dial *#21#</string>
     <string name="audit_check_google_devices">Linked Devices</string>
     <string name="audit_honest_security_note">Vesper audits sideloaded apps, dangerous permissions, and file hashes. Pair with Google Play Protect for deep OS-level scanning.</string>
+
+    <!-- Missing Feature Strings -->
+    <string name="captions_title">Live Captions &amp; Translator</string>
+    <string name="captions_mode_only">Captions Only</string>
+    <string name="captions_mode_translate">Translate Speech</string>
+    <string name="captions_speak_toggle">Speak Translation Aloud</string>
+    <string name="captions_split_180_toggle">180 Split Face-to-Face Mode</string>
+    <string name="captions_split_top_waiting">Waiting for other speaker...</string>
+    <string name="captions_empty_prompt">Listening for audio speech...</string>
+    <string name="captions_stop_listening">Stop Listening</string>
+    <string name="captions_start_listening">Start Listening</string>
+    <string name="captions_save_to_chat">Save Transcript to Chat</string>
+
+    <string name="knowledge_vault_title">Knowledge Vault</string>
+    <string name="knowledge_vault_subtitle">Upload local .txt, .md, or .pdf files for AI citations &amp; quizzes</string>
+    <string name="knowledge_vault_use_toggle">Use Knowledge Vault in Chat</string>
+    <string name="knowledge_vault_use_desc">Search saved documents when answering questions</string>
+    <string name="knowledge_vault_upload_cta">Upload Document</string>
+    <string name="knowledge_vault_quiz_cta">Generate Practice Quiz</string>
+    <string name="knowledge_vault_saved_header">SAVED DOCUMENTS</string>
+    <string name="knowledge_vault_empty">No documents in Knowledge Vault yet.</string>
+
+    <string name="tasks_notes_title">Tasks &amp; Quick Notes</string>
+    <string name="tasks_notes_subtitle">Local notes, reminders &amp; automated task tracking</string>
+    <string name="tasks_clear_completed">Clear Completed</string>
+    <string name="tasks_add_hint">Type a note or reminder...</string>
+    <string name="tasks_notes_empty">No tasks or notes saved yet.</string>
+
+    <string name="vesper_hub_title">Vesper Intelligence</string>
+    <string name="vesper_hub_subtitle">Advanced tools, personal memory, vault &amp; automation</string>
+    <string name="hub_personal_intelligence_title">Personal Intelligence</string>
+    <string name="hub_personal_intelligence_subtitle">Manage saved memories and context</string>
+    <string name="hub_screen_assist_title">Screen Assist Overlay</string>
+    <string name="hub_screen_assist_subtitle">Launch quick screen search &amp; translation</string>
+    <string name="hub_live_captions_title">Live Captions &amp; Translator</string>
+    <string name="hub_live_captions_subtitle">Real-time speech transcription &amp; translation</string>
+    <string name="hub_routines_receipt_title">Routines &amp; Receipt Scanner</string>
+    <string name="hub_routines_receipt_subtitle">Scan expense receipts and export to Excel</string>
+    <string name="hub_receipt_logger_header">Receipt &amp; Expense Logger</string>
+    <string name="hub_receipt_input_hint">Enter merchant, amount or description...</string>
+    <string name="hub_receipt_photo_attached">Receipt photo attached</string>
+    <string name="hub_receipt_photo_cta">Attach Photo</string>
+    <string name="hub_generate_excel_cta">Generate Excel Sheet (.xlsx)</string>
+    <string name="hub_smart_routines_header">Smart Daily Routines</string>
+    <string name="hub_routine_briefing">Morning Briefing</string>
+    <string name="hub_routine_unread">Catch Me Up on Notifications</string>
+    <string name="hub_routine_audit">Phone Security Audit</string>
+    <string name="clipboard_setting_title">Smart Clipboard Action Pill</string>
+    <string name="clipboard_setting_desc">Show contextual action pills based on copied clipboard text</string>
+    <string name="device_health_title">Device Health &amp; Performance</string>
+    <string name="device_health_storage_label">Storage Used</string>
+    <string name="device_health_optimize_cta">Run Quick Optimization</string>
+
+    <string name="vault_tab_creds_safe">Credentials Safe</string>
+    <string name="vault_safe_encryption_banner">Encrypted locally using AES-GCM (never uploaded to any server)</string>
+    <string name="vault_add_safe_entry">Add Safe Entry</string>
+    <string name="vault_safe_empty">No saved credentials or Wi-Fi passwords yet.</string>
+    <string name="vault_copied_password">Copied password to clipboard</string>
+    <string name="vault_copy_password">Copy password</string>
+    <string name="vault_save_encrypted">Save Encrypted</string>
+
+    <string name="assist_overlay_title">Vesper Quick Screen Assist</string>
+    <string name="assist_status_default_active">Default Assistant active</string>
+    <string name="assist_status_setup_needed">Set Vesper as Default Assistant</string>
+    <string name="assist_set_default_short">Set Default Assistant</string>
+    <string name="assist_ask_about_screen">Ask About Screen</string>
+    <string name="assist_ask_about_screen_desc">Analyze screenshot or current activity</string>
+    <string name="assist_translate_screen">Translate Screen</string>
+    <string name="assist_translate_screen_desc">Translate text on screen instantly</string>
+    <string name="assist_input_hint">Ask anything about this screen...</string>
+
+    <string name="quiz_reset">Reset Quiz</string>
+    <string name="quiz_tab_mcq">Multiple Choice</string>
+    <string name="quiz_tab_flashcards">Flashcards</string>
+    <string name="quiz_prev_card">Previous</string>
+    <string name="quiz_next_card">Next</string>
+
+    <string name="digest_card_title">Smart Notification Digest</string>
+    <string name="digest_section_urgent">Urgent &amp; Direct Messages</string>
+    <string name="digest_empty_section">No notifications in this category</string>
+    <string name="digest_section_bank_otp">Bank &amp; OTP Codes</string>
+    <string name="digest_section_muted_promo">Promos &amp; Muted Apps</string>
+    <string name="diagram_download_png">Download Diagram PNG</string>
 </resources>

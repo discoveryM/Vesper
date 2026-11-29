@@ -1,5 +1,6 @@
 package com.example.hardware
 
+import android.app.role.RoleManager
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
@@ -35,6 +36,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.automation.VesperAutomationEngine
+import com.example.data.HyperModeStore
 import com.example.overlay.AssistantOverlayActivity
 import com.example.overlay.AssistantOverlaySheet
 import com.example.ui.theme.VesperTheme
@@ -128,10 +130,14 @@ class VesperHardwareService : AccessibilityService() {
   private var volUpPressed = false
   private var volDownLongPressFired = false
   private var comboTriggered = false
+  private var lastVolDownTapTimeMs = 0L
+  private var pendingSingleTapVolumeRunnable: Runnable? = null
 
   private val volDownLongPressRunnable = Runnable {
     if (volDownPressed && !volUpPressed && !comboTriggered) {
       volDownLongPressFired = true
+      lastVolDownTapTimeMs = 0L
+      cancelPendingSingleTapVolume()
       triggerHapticPulse()
       launchFloatingOverlay()
     }
@@ -141,9 +147,21 @@ class VesperHardwareService : AccessibilityService() {
     if (volDownPressed && volUpPressed) {
       comboTriggered = true
       volDownLongPressFired = true
+      lastVolDownTapTimeMs = 0L
+      cancelPendingSingleTapVolume()
       triggerHapticPulse()
       launchFloatingOverlay()
     }
+  }
+
+  private fun isHardwareQuickTriggerEnabled(): Boolean {
+    return getSharedPreferences(HyperModeStore.HW_SHARED_PREFS, Context.MODE_PRIVATE)
+      .getBoolean(HyperModeStore.KEY_SYNC_HARDWARE_QUICK_TRIGGER, false)
+  }
+
+  private fun cancelPendingSingleTapVolume() {
+    pendingSingleTapVolumeRunnable?.let { handler.removeCallbacks(it) }
+    pendingSingleTapVolumeRunnable = null
   }
 
   override fun onServiceConnected() {
@@ -203,7 +221,26 @@ class VesperHardwareService : AccessibilityService() {
           if (!volUpPressed) comboTriggered = false
 
           if (!wasHandled) {
-            adjustMusicVolume(AudioManager.ADJUST_LOWER)
+            val nowMs = System.currentTimeMillis()
+            if (isHardwareQuickTriggerEnabled()) {
+              if (nowMs - lastVolDownTapTimeMs in 1..DOUBLE_PRESS_WINDOW_MS) {
+                lastVolDownTapTimeMs = 0L
+                cancelPendingSingleTapVolume()
+                triggerHapticPulse()
+                launchFloatingOverlay()
+              } else {
+                lastVolDownTapTimeMs = nowMs
+                cancelPendingSingleTapVolume()
+                val volumeRunnable = Runnable {
+                  lastVolDownTapTimeMs = 0L
+                  adjustMusicVolume(AudioManager.ADJUST_LOWER)
+                }
+                pendingSingleTapVolumeRunnable = volumeRunnable
+                handler.postDelayed(volumeRunnable, DOUBLE_PRESS_WINDOW_MS)
+              }
+            } else {
+              adjustMusicVolume(AudioManager.ADJUST_LOWER)
+            }
           }
           return true
         } else {
@@ -257,6 +294,8 @@ class VesperHardwareService : AccessibilityService() {
   private fun resetTimers() {
     handler.removeCallbacks(volDownLongPressRunnable)
     handler.removeCallbacks(comboLongPressRunnable)
+    cancelPendingSingleTapVolume()
+    lastVolDownTapTimeMs = 0L
     volDownPressed = false
     volUpPressed = false
     volDownLongPressFired = false
@@ -272,6 +311,7 @@ class VesperHardwareService : AccessibilityService() {
   private companion object {
     const val VOLUME_DOWN_HOLD_MS = 750L
     const val VOLUME_COMBO_HOLD_MS = 3000L
+    const val DOUBLE_PRESS_WINDOW_MS = 380L
   }
 }
 
@@ -292,4 +332,33 @@ fun isVesperAccessibilityEnabled(context: Context): Boolean {
       Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
     ) ?: return false
   return enabledServices.split(':').any { it.equals(expected, ignoreCase = true) }
+}
+
+fun isVesperDefaultAssistant(context: Context): Boolean {
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    val roleManager = context.getSystemService(RoleManager::class.java)
+    if (roleManager != null &&
+      roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT) &&
+      roleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)
+    ) {
+      return true
+    }
+  }
+  val currentAssistant =
+    runCatching {
+      Settings.Secure.getString(context.contentResolver, "assistant")
+    }.getOrNull().orEmpty()
+  return currentAssistant.contains(context.packageName, ignoreCase = true)
+}
+
+fun createDefaultAssistSettingsIntent(context: Context): Intent {
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    val roleManager = context.getSystemService(RoleManager::class.java)
+    if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+      return roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)
+    }
+  }
+  return Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).apply {
+    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+  }
 }
