@@ -159,10 +159,10 @@
     <string name="restricted_guide_body">For APK installs on Android 13+, if a permission toggle is disabled, tap Open App Info below → tap ⋮ (top right) → select \"Allow restricted settings\".</string>
     <string name="restricted_guide_cta">Open App Info</string>
 
-    <string name="hyper_banner_message">⚡ Use Hyper Mode for complex tasks and automated command sharing on apps.</string>
+    <string name="hyper_banner_message">Use Hyper Mode for complex tasks and automated command sharing on apps.</string>
     <string name="hyper_banner_try_now">Try Now</string>
     <string name="hyper_banner_later">Later</string>
-    <string name="hyper_banner_later_hint">Turn on anytime in ☰ Menu → Settings → Advanced Features.</string>
+    <string name="hyper_banner_later_hint">Turn on anytime in Menu -> Settings -> Advanced Features.</string>
 
     <string name="deliverable_ready_badge">DELIVERABLE READY</string>
     <string name="deliverable_action_open">Open</string>
@@ -172,10 +172,10 @@
 
     <!-- Vesper Caller ID & 4-AI Spam Guard -->
     <string name="caller_id_service_label">Vesper Caller ID &amp; Spam Guard</string>
-    <string name="caller_id_banner_message">🛡️ Enable Vesper Caller ID &amp; Spam Guard to identify unknown numbers with 4-AI Deep Research.</string>
+    <string name="caller_id_banner_message">Enable Vesper Caller ID &amp; Spam Guard to identify unknown numbers with 4-AI Deep Research.</string>
     <string name="caller_id_banner_enable_now">Enable Now</string>
     <string name="caller_id_banner_later">Later</string>
-    <string name="caller_id_banner_later_hint">You can turn this on anytime in ☰ Menu → Settings → Advanced Features.</string>
+    <string name="caller_id_banner_later_hint">You can turn this on anytime in Menu -> Settings -> Advanced Features.</string>
 
     <string name="caller_id_card_title">Live Caller ID &amp; Spam Guard</string>
     <string name="caller_id_card_subtitle">4-AI Deep Research pop-up banner for unknown calls &amp; numbers</string>
@@ -195,7 +195,8 @@
     <string name="settings_about_version">Version 1.0.0</string>
     <string name="settings_about_tagline">Personal AI Assistant</string>
     <string name="ai_accuracy_disclaimer">AI can sometimes commit mistakes, so double-check important messages.</string>
-    <string name="medical_safety_notice">⚕️ This is for educational purposes only. For medical requirements, ask a physician or healthcare professional.</string>
+    <string name="medical_safety_notice">This is for educational purposes only. For medical requirements, ask a physician or healthcare professional.</string>
+    <string name="visual_explainer_generating">Composing visual explanation…</string>
 
     <!-- Personal Intelligence -->
     <string name="settings_personal_intelligence_title">Personal Intelligence</string>

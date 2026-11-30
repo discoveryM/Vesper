@@ -4,7 +4,12 @@ import android.content.Context
 import android.util.Log
 import com.example.R
 import com.example.ai.BeastPerspectives
+import com.example.ai.ChartSeriesPoint
+import com.example.ai.DiagramEdge
+import com.example.ai.DiagramNode
+import com.example.ai.DiagramType
 import com.example.ai.SearchCitation
+import com.example.ai.VisualDiagramSpec
 import com.example.ui.home.ChatMessage
 import com.example.ui.home.ConversationThread
 import com.example.ui.home.ResponseCategory
@@ -197,6 +202,11 @@ class ChatHistoryStore(private val context: Context) {
                 .put("critique", p.critique),
             )
           }
+          msg.visualImagePath?.let { put("visualImagePath", it) }
+          msg.visualImageCaption?.let { put("visualImageCaption", it) }
+          msg.diagramSpec?.let { spec ->
+            put("diagramSpec", diagramSpecToJson(spec))
+          }
         },
       )
     }
@@ -251,6 +261,9 @@ class ChatHistoryStore(private val context: Context) {
                 critique = it.optString("critique"),
               )
             }
+          val visualPath = m.optString("visualImagePath").takeIf { it.isNotBlank() }
+          val visualCaption = m.optString("visualImageCaption").takeIf { it.isNotBlank() }
+          val diagramSpec = m.optJSONObject("diagramSpec")?.let(::jsonToDiagramSpec)
           add(
             ChatMessage(
               id = m.optString("id"),
@@ -264,6 +277,9 @@ class ChatHistoryStore(private val context: Context) {
               offerApkHashScan = m.optBoolean("offerApkHashScan", false),
               citedVaultDocs = vaultDocs,
               citations = citations,
+              visualImagePath = visualPath,
+              visualImageCaption = visualCaption,
+              diagramSpec = diagramSpec,
             ),
           )
         }
@@ -274,6 +290,73 @@ class ChatHistoryStore(private val context: Context) {
       preview = obj.optString("preview"),
       timeAgo = obj.optString("timeAgo", "Recent"),
       messages = messages,
+    )
+  }
+
+  private fun diagramSpecToJson(spec: VisualDiagramSpec): JSONObject {
+    val nodesArr = JSONArray().apply {
+      spec.nodes.forEach { n -> put(JSONObject().put("id", n.id).put("label", n.label)) }
+    }
+    val edgesArr = JSONArray().apply {
+      spec.edges.forEach { e ->
+        put(JSONObject().put("fromId", e.fromId).put("toId", e.toId).put("label", e.label))
+      }
+    }
+    val pointsArr = JSONArray().apply {
+      spec.chartPoints.forEach { pt ->
+        put(JSONObject().put("label", pt.label).put("value", pt.value.toDouble()))
+      }
+    }
+    return JSONObject()
+      .put("title", spec.title)
+      .put("type", spec.type.name)
+      .put("nodes", nodesArr)
+      .put("edges", edgesArr)
+      .put("chartPoints", pointsArr)
+      .put("unitLabel", spec.unitLabel)
+      .put("mermaidSource", spec.mermaidSource)
+  }
+
+  private fun jsonToDiagramSpec(obj: JSONObject): VisualDiagramSpec? {
+    val type = runCatching { DiagramType.valueOf(obj.optString("type")) }.getOrNull() ?: return null
+    val nodesArr = obj.optJSONArray("nodes") ?: JSONArray()
+    val nodes = buildList {
+      for (i in 0 until nodesArr.length()) {
+        val n = nodesArr.optJSONObject(i) ?: continue
+        val id = n.optString("id")
+        val label = n.optString("label")
+        if (id.isNotBlank() && label.isNotBlank()) add(DiagramNode(id = id, label = label))
+      }
+    }
+    val edgesArr = obj.optJSONArray("edges") ?: JSONArray()
+    val edges = buildList {
+      for (i in 0 until edgesArr.length()) {
+        val e = edgesArr.optJSONObject(i) ?: continue
+        val fromId = e.optString("fromId")
+        val toId = e.optString("toId")
+        if (fromId.isNotBlank() && toId.isNotBlank()) {
+          add(DiagramEdge(fromId = fromId, toId = toId, label = e.optString("label")))
+        }
+      }
+    }
+    val pointsArr = obj.optJSONArray("chartPoints") ?: JSONArray()
+    val points = buildList {
+      for (i in 0 until pointsArr.length()) {
+        val p = pointsArr.optJSONObject(i) ?: continue
+        val label = p.optString("label")
+        if (label.isNotBlank()) {
+          add(ChartSeriesPoint(label = label, value = p.optDouble("value", 0.0).toFloat()))
+        }
+      }
+    }
+    return VisualDiagramSpec(
+      title = obj.optString("title", "Diagram"),
+      type = type,
+      nodes = nodes,
+      edges = edges,
+      chartPoints = points,
+      unitLabel = obj.optString("unitLabel"),
+      mermaidSource = obj.optString("mermaidSource"),
     )
   }
 

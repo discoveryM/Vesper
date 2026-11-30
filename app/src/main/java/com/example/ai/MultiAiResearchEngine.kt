@@ -1,5 +1,9 @@
 package com.example.ai
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.example.data.FreeAiKeys
@@ -7,8 +11,14 @@ import com.example.data.FreeAiKeysStore
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.ImagePart
+import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +39,11 @@ import org.json.JSONObject
 private const val TAG = "MultiAiResearchEngine"
 private const val MODEL_GEMINI_FLASH = "gemini-3.8-flash"
 private const val MODEL_GEMINI_LITE = "gemini-3.5-flash-lite"
-private const val AI_TIMEOUT_MS = 40_000L
+private const val MODEL_GEMINI_IMAGE = "gemini-nano-banana-2.1"
+private const val AI_TIMEOUT_MS = 25_000L
+private const val FIREBASE_TIMEOUT_MS = 12_000L
+private const val BEAST_WORKER_TIMEOUT_MS = 12_000L
+private const val IMAGE_TIMEOUT_MS = 35_000L
 
 class MissingAiConfigException(message: String) : IOException(message)
 
@@ -40,6 +54,17 @@ private fun Throwable.isTimeoutError(): Boolean =
     this is AiTimeoutException ||
     this is java.net.SocketTimeoutException ||
     this is java.io.InterruptedIOException
+
+private fun Throwable.isFatalAuthOrConfigError(): Boolean {
+  val msg = message.orEmpty().lowercase()
+  return msg.contains("http 400") ||
+    msg.contains("http 401") ||
+    msg.contains("http 403") ||
+    msg.contains("api key") ||
+    msg.contains("app check") ||
+    msg.contains("permission") ||
+    msg.contains("unauthenticated")
+}
 
 enum class FreeAiModel(
   val pillLabel: String,
@@ -119,11 +144,18 @@ data class ResearchResult(
   val citations: List<SearchCitation> = emptyList(),
 )
 
+@Immutable
+data class VisualExplanationResult(
+  val imagePath: String? = null,
+  val caption: String? = null,
+  val diagramSpec: VisualDiagramSpec? = null,
+)
+
 /**
  * Multi-Provider AI Router & 4-Angle Beast Deep Research Engine.
  * Uses Firebase AI Logic (Gemini 3.8 Flash & 3.5 Flash-Lite) with zero API key when Firebase is
  * configured in the APK, and seamlessly supports free-tier build-time API keys (Gemini /
- * OpenRouter / Groq) when google-services.json is absent.
+ * OpenRouter / Groq / Cloudflare) when google-services.json is absent or preferred.
  * Strict Privacy Firewall: sends ONLY plain-text questions (never local URIs, apps, or passwords).
  */
 class MultiAiResearchEngine(
@@ -131,9 +163,10 @@ class MultiAiResearchEngine(
 ) {
   private val client: OkHttpClient =
     OkHttpClient.Builder()
-      .connectTimeout(12, TimeUnit.SECONDS)
-      .readTimeout(35, TimeUnit.SECONDS)
-      .writeTimeout(15, TimeUnit.SECONDS)
+      .connectTimeout(8, TimeUnit.SECONDS)
+      .readTimeout(20, TimeUnit.SECONDS)
+      .writeTimeout(10, TimeUnit.SECONDS)
+      .callTimeout(25, TimeUnit.SECONDS)
       .build()
 
   private val defaultFlashModel by lazy {
@@ -260,13 +293,15 @@ class MultiAiResearchEngine(
     val overviewDeferred = async(Dispatchers.IO) {
       val result =
         try {
-          queryBestAvailableAi(
-            keys = keys,
-            primaryFirebaseModel = MODEL_GEMINI_FLASH,
-            systemInstruction =
-              "You are Vesper (Overview Research Engine). Provide a comprehensive structural overview of the topic: core concepts, key components, historical or domain context, and primary takeaways.",
-            prompt = question,
-          )
+          withTimeout(BEAST_WORKER_TIMEOUT_MS) {
+            queryBestAvailableAi(
+              keys = keys,
+              primaryFirebaseModel = MODEL_GEMINI_FLASH,
+              systemInstruction =
+                "You are Vesper (Overview Research Engine). Provide a concise, high-signal overview (under 150 words): core concepts, key components, and primary takeaways.",
+              prompt = question,
+            )
+          }
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
@@ -280,14 +315,16 @@ class MultiAiResearchEngine(
     val liveWebDeferred = async(Dispatchers.IO) {
       val result =
         try {
-          queryBestAvailableAi(
-            keys = keys,
-            primaryFirebaseModel = MODEL_GEMINI_FLASH,
-            systemInstruction =
-              "You are Vesper (Live Web Research Engine). Provide verified facts, recent developments, concrete details, and practical references.",
-            prompt = question,
-            useGoogleSearchIfKey = true,
-          )
+          withTimeout(BEAST_WORKER_TIMEOUT_MS) {
+            queryBestAvailableAi(
+              keys = keys,
+              primaryFirebaseModel = MODEL_GEMINI_FLASH,
+              systemInstruction =
+                "You are Vesper (Live Web Research Engine). Provide concise verified facts and practical references (under 150 words).",
+              prompt = question,
+              useGoogleSearchIfKey = true,
+            )
+          }
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
@@ -301,60 +338,62 @@ class MultiAiResearchEngine(
     val deepLogicDeferred = async(Dispatchers.IO) {
       val result =
         try {
-          if (keys.hasOpenRouterOrGroqKey) {
-            try {
-              callOpenAiCompatible(
-                endpoint =
-                  if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
-                  else "https://openrouter.ai/api/v1/chat/completions",
-                apiKey = keys.openRouterOrGroqKey,
-                isOpenRouter = !keys.isGroqKey,
-                modelId =
-                  if (keys.isGroqKey) "qwen/qwen3-32b"
-                  else "deepseek/deepseek-r1:free",
-                systemInstruction =
-                  "You are Vesper (Technical Reasoning Engine). Explain step-by-step technical mechanics, underlying logic or quantitative details, causal chains, and edge cases.",
-                prompt = question,
-              )
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
+          withTimeout(BEAST_WORKER_TIMEOUT_MS) {
+            if (keys.hasOpenRouterOrGroqKey) {
+              try {
+                callOpenAiCompatible(
+                  endpoint =
+                    if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
+                    else "https://openrouter.ai/api/v1/chat/completions",
+                  apiKey = keys.openRouterOrGroqKey,
+                  isOpenRouter = !keys.isGroqKey,
+                  modelId =
+                    if (keys.isGroqKey) "qwen/qwen3-32b"
+                    else "deepseek/deepseek-r1:free",
+                  systemInstruction =
+                    "You are Vesper (Technical Reasoning Engine). Explain step-by-step technical mechanics and causal chains concisely (under 150 words).",
+                  prompt = question,
+                )
+              } catch (e: CancellationException) {
+                throw e
+              } catch (_: Exception) {
+                queryBestAvailableAi(
+                  keys = keys,
+                  primaryFirebaseModel = MODEL_GEMINI_FLASH,
+                  systemInstruction =
+                    "You are Vesper (Technical Reasoning Engine). Break down technical mechanics and edge cases concisely (under 150 words).",
+                  prompt = question,
+                )
+              }
+            } else if (keys.hasCloudflareKey) {
+              try {
+                tryCloudflareModels(
+                  keys = keys,
+                  models = listOf("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"),
+                  systemInstruction =
+                    "You are Vesper (Technical Reasoning Engine). Explain step-by-step technical mechanics and edge cases concisely (under 150 words).",
+                  prompt = question,
+                ) ?: throw IOException("Cloudflare AI returned empty output")
+              } catch (e: CancellationException) {
+                throw e
+              } catch (_: Exception) {
+                queryBestAvailableAi(
+                  keys = keys,
+                  primaryFirebaseModel = MODEL_GEMINI_FLASH,
+                  systemInstruction =
+                    "You are Vesper (Technical Reasoning Engine). Break down technical mechanics and edge cases concisely (under 150 words).",
+                  prompt = question,
+                )
+              }
+            } else {
               queryBestAvailableAi(
                 keys = keys,
                 primaryFirebaseModel = MODEL_GEMINI_FLASH,
                 systemInstruction =
-                  "You are Vesper (Technical Reasoning Engine). Break down step-by-step technical mechanics, underlying architecture or math, rigorous reasoning, and edge cases.",
+                  "You are Vesper (Technical Reasoning Engine). Break down technical mechanics and edge cases concisely (under 150 words).",
                 prompt = question,
               )
             }
-          } else if (keys.hasCloudflareKey) {
-            try {
-              tryCloudflareModels(
-                keys = keys,
-                models = listOf("@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
-                systemInstruction =
-                  "You are Vesper (Technical Reasoning Engine). Explain step-by-step technical mechanics, underlying logic or quantitative details, causal chains, and edge cases.",
-                prompt = question,
-              ) ?: throw IOException("Cloudflare AI returned empty output")
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
-              queryBestAvailableAi(
-                keys = keys,
-                primaryFirebaseModel = MODEL_GEMINI_FLASH,
-                systemInstruction =
-                  "You are Vesper (Technical Reasoning Engine). Break down step-by-step technical mechanics, underlying architecture or math, rigorous reasoning, and edge cases.",
-                prompt = question,
-              )
-            }
-          } else {
-            queryBestAvailableAi(
-              keys = keys,
-              primaryFirebaseModel = MODEL_GEMINI_FLASH,
-              systemInstruction =
-                "You are Vesper (Technical Reasoning Engine). Break down step-by-step technical mechanics, underlying architecture or math, rigorous reasoning, and edge cases.",
-              prompt = question,
-            )
           }
         } catch (e: CancellationException) {
           throw e
@@ -369,13 +408,15 @@ class MultiAiResearchEngine(
     val critiqueDeferred = async(Dispatchers.IO) {
       val result =
         try {
-          queryBestAvailableAi(
-            keys = keys,
-            primaryFirebaseModel = MODEL_GEMINI_LITE,
-            systemInstruction =
-              "You are Vesper (Critical Perspectives Engine). Identify strong counterarguments, hidden limitations, failure modes, trade-offs, and credible alternative perspectives.",
-            prompt = question,
-          )
+          withTimeout(BEAST_WORKER_TIMEOUT_MS) {
+            queryBestAvailableAi(
+              keys = keys,
+              primaryFirebaseModel = MODEL_GEMINI_LITE,
+              systemInstruction =
+                "You are Vesper (Critical Perspectives Engine). Identify top counterarguments, limitations, and trade-offs concisely (under 150 words).",
+              prompt = question,
+            )
+          }
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
@@ -611,7 +652,7 @@ class MultiAiResearchEngine(
     }
 
     var lastError: Throwable? = null
-    val geminiModels = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+    val geminiModels = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
     for (modelId in geminiModels) {
       val result =
         try {
@@ -621,6 +662,7 @@ class MultiAiResearchEngine(
             systemInstruction = systemInstruction,
             prompt = question,
             useGoogleSearch = true,
+            disableThinking = true,
             onStreamText = onStreamText,
           )
         } catch (e: CancellationException) {
@@ -628,7 +670,7 @@ class MultiAiResearchEngine(
         } catch (e: Exception) {
           lastError = e
           Log.w(TAG, "Web search grounding failed for $modelId", e)
-          if (e.isTimeoutError()) break
+          if (e.isTimeoutError() || e.isFatalAuthOrConfigError()) break
           null
         }
       if (result != null) {
@@ -651,7 +693,7 @@ class MultiAiResearchEngine(
     onLiveStatus: (String) -> Unit,
     onStreamText: (String) -> Unit,
   ): ResearchResult {
-    onLiveStatus("Querying Gemini 3.8 Flash…")
+    onLiveStatus("Searching with Gemini 3.8 Flash…")
     val answer =
       queryBestAvailableAi(
         keys = keys,
@@ -659,6 +701,7 @@ class MultiAiResearchEngine(
         systemInstruction = systemInstruction,
         prompt = question,
         allowOtherProvidersFallback = false,
+        disableThinking = true,
         onStreamText = onStreamText,
       )
     return ResearchResult(
@@ -675,7 +718,7 @@ class MultiAiResearchEngine(
     onLiveStatus: (String) -> Unit,
     onStreamText: (String) -> Unit,
   ): ResearchResult {
-    onLiveStatus("Reasoning with Gemini 3.8 Thinking…")
+    onLiveStatus("Thinking with Gemini 3.8 Pro…")
     val reasoningSystem =
       "$systemInstruction\n\nThink step by step, verify logic and edge cases thoroughly, and give a clear, structured, accurate answer."
     val answer =
@@ -685,6 +728,7 @@ class MultiAiResearchEngine(
         systemInstruction = reasoningSystem,
         prompt = question,
         allowOtherProvidersFallback = false,
+        disableThinking = false,
         onStreamText = onStreamText,
       )
     return ResearchResult(
@@ -702,7 +746,7 @@ class MultiAiResearchEngine(
     onStreamText: (String) -> Unit,
   ): ResearchResult {
     if (keys.hasOpenRouterOrGroqKey) {
-      onLiveStatus("Reasoning step-by-step with DeepSeek R1…")
+      onLiveStatus("Running DeepSeek R1 reasoning…")
       val direct =
         try {
           callOpenAiCompatible(
@@ -716,6 +760,7 @@ class MultiAiResearchEngine(
               else "deepseek/deepseek-r1:free",
             systemInstruction = systemInstruction,
             prompt = question,
+            onStreamText = onStreamText,
           )
         } catch (e: CancellationException) {
           throw e
@@ -733,7 +778,7 @@ class MultiAiResearchEngine(
     }
 
     if (keys.hasCloudflareKey) {
-      onLiveStatus("Reasoning step-by-step with Cloudflare DeepSeek R1…")
+      onLiveStatus("Running Cloudflare reasoning…")
       val cfOut =
         runCatching {
           tryCloudflareModels(
@@ -741,6 +786,7 @@ class MultiAiResearchEngine(
             models = listOf("@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
             systemInstruction = systemInstruction,
             prompt = question,
+            onStreamText = onStreamText,
           )
         }.onFailure {
           if (it is CancellationException) throw it
@@ -755,7 +801,7 @@ class MultiAiResearchEngine(
       }
     }
 
-    onLiveStatus("Reasoning step-by-step with Gemini 3.8…")
+    onLiveStatus("Routing to Gemini 3.8…")
     val answer =
       queryBestAvailableAi(
         keys = keys,
@@ -763,6 +809,7 @@ class MultiAiResearchEngine(
         systemInstruction =
           "$systemInstruction\n\nProvide careful step-by-step logical and mathematical reasoning.",
         prompt = question,
+        disableThinking = false,
         onStreamText = onStreamText,
       )
     return ResearchResult(
@@ -794,6 +841,7 @@ class MultiAiResearchEngine(
               else "meta-llama/llama-3.3-70b-instruct:free",
             systemInstruction = systemInstruction,
             prompt = question,
+            onStreamText = onStreamText,
           )
         } catch (e: CancellationException) {
           throw e
@@ -812,7 +860,7 @@ class MultiAiResearchEngine(
     }
 
     if (keys.hasCloudflareKey) {
-      onLiveStatus("Running Llama 3.3 70B on Cloudflare Workers AI…")
+      onLiveStatus("Running Cloudflare Llama…")
       val cfOut =
         runCatching {
           tryCloudflareModels(
@@ -820,6 +868,7 @@ class MultiAiResearchEngine(
             models = listOf("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"),
             systemInstruction = systemInstruction,
             prompt = question,
+            onStreamText = onStreamText,
           )
         }.onFailure {
           if (it is CancellationException) throw it
@@ -862,9 +911,8 @@ class MultiAiResearchEngine(
       var lastCfError: Throwable? = null
       val models =
         listOf(
-          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-          "@cf/qwen/qwen2.5-72b-instruct",
           "@cf/meta/llama-3.1-8b-instruct-fast",
+          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         )
       for (modelId in models) {
         val result =
@@ -875,13 +923,14 @@ class MultiAiResearchEngine(
               modelId = modelId,
               systemInstruction = systemInstruction,
               prompt = question,
+              onStreamText = onStreamText,
             )
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
             lastCfError = e
             Log.w(TAG, "Cloudflare Workers AI failed for $modelId", e)
-            if (e.isTimeoutError()) break
+            if (e.isTimeoutError() || e.isFatalAuthOrConfigError()) break
             null
           }
         if (!result.isNullOrBlank()) {
@@ -913,14 +962,6 @@ class MultiAiResearchEngine(
     )
   }
 
-  /**
-   * Routes AI calls intelligently:
-   * 1. If FirebaseApp is initialized (google-services.json packaged), uses streaming Firebase AI Logic (`Firebase.ai`).
-   * 2. If build-time or saved keys (Gemini / OpenRouter / Groq) are present,
-   *    routes via streaming Gemini SSE or direct REST APIs.
-   * 3. If neither FirebaseApp nor an API key is configured in a standalone GitHub build, gives
-   *    clear instructions without throwing a raw FirebaseApp initialization crash.
-   */
   private suspend fun queryBestAvailableAi(
     keys: FreeAiKeys,
     primaryFirebaseModel: String,
@@ -928,14 +969,59 @@ class MultiAiResearchEngine(
     prompt: String,
     useGoogleSearchIfKey: Boolean = false,
     allowOtherProvidersFallback: Boolean = true,
+    disableThinking: Boolean = true,
     onStreamText: (String) -> Unit = {},
   ): String {
+    // Fast path: if the user bundled their own Gemini API key (e.g. GitHub Secrets APK),
+    // call direct Gemini SSE first so App Check delays/403s never slow down chat responses.
+    if (keys.hasGeminiKey) {
+      val directAttempt =
+        tryGeminiUserKeyModels(
+          apiKey = keys.geminiKey.trim(),
+          systemInstruction = systemInstruction,
+          prompt = prompt,
+          useGoogleSearch = useGoogleSearchIfKey,
+          disableThinking = disableThinking,
+          onStreamText = onStreamText,
+        )
+      directAttempt.getOrNull()?.let { return it }
+
+      if (isFirebaseAvailable()) {
+        runCatching {
+          queryFirebaseWithFallback(
+            primaryModel = primaryFirebaseModel,
+            systemInstruction = systemInstruction,
+            prompt = prompt,
+            allowSecondaryRetry = !keys.hasAnyKey,
+            onStreamText = onStreamText,
+          )
+        }.onFailure {
+          if (it is CancellationException) throw it
+        }.getOrNull()?.let { return it }
+      }
+
+      if (allowOtherProvidersFallback) {
+        tryOptionalUserKeys(
+          keys = keys.copy(geminiKey = ""),
+          systemInstruction = systemInstruction,
+          prompt = prompt,
+          useGoogleSearchIfKey = useGoogleSearchIfKey,
+          allowOtherProvidersFallback = true,
+          disableThinking = disableThinking,
+          onStreamText = onStreamText,
+        ).getOrNull()?.let { return it }
+      }
+
+      directAttempt.exceptionOrNull()?.let { throw it }
+    }
+
     if (isFirebaseAvailable()) {
       return try {
         queryFirebaseWithFallback(
           primaryModel = primaryFirebaseModel,
           systemInstruction = systemInstruction,
           prompt = prompt,
+          allowSecondaryRetry = !keys.hasAnyKey,
           onStreamText = onStreamText,
         )
       } catch (e: CancellationException) {
@@ -950,12 +1036,12 @@ class MultiAiResearchEngine(
           prompt = prompt,
           useGoogleSearchIfKey = useGoogleSearchIfKey,
           allowOtherProvidersFallback = allowOtherProvidersFallback,
+          disableThinking = disableThinking,
           onStreamText = onStreamText,
         ).getOrNull() ?: throw firebaseErr
       }
     }
 
-    // FirebaseApp is not initialized (e.g. APK built on GitHub without app/google-services.json).
     val userKeyAttempt =
       tryOptionalUserKeys(
         keys = keys,
@@ -963,6 +1049,7 @@ class MultiAiResearchEngine(
         prompt = prompt,
         useGoogleSearchIfKey = useGoogleSearchIfKey,
         allowOtherProvidersFallback = allowOtherProvidersFallback,
+        disableThinking = disableThinking,
         onStreamText = onStreamText,
       )
     userKeyAttempt.getOrNull()?.let { return it }
@@ -982,39 +1069,64 @@ class MultiAiResearchEngine(
     )
   }
 
+  private suspend fun tryGeminiUserKeyModels(
+    apiKey: String,
+    systemInstruction: String,
+    prompt: String,
+    useGoogleSearch: Boolean,
+    disableThinking: Boolean,
+    onStreamText: (String) -> Unit = {},
+  ): Result<String?> {
+    var lastError: Throwable? = null
+    val geminiModels = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
+    for (modelId in geminiModels) {
+      val direct =
+        try {
+          callGeminiUserKeyApi(
+            apiKey = apiKey,
+            modelId = modelId,
+            systemInstruction = systemInstruction,
+            prompt = prompt,
+            useGoogleSearch = useGoogleSearch,
+            disableThinking = disableThinking,
+            onStreamText = onStreamText,
+          )
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          lastError = e
+          Log.w(TAG, "Gemini user key call failed for $modelId", e)
+          if (e.isTimeoutError() || e.isFatalAuthOrConfigError()) break
+          null
+        }
+      if (!direct.isNullOrBlank()) return Result.success(direct)
+    }
+    return if (lastError != null) Result.failure(lastError) else Result.success(null)
+  }
+
   private suspend fun tryOptionalUserKeys(
     keys: FreeAiKeys,
     systemInstruction: String,
     prompt: String,
     useGoogleSearchIfKey: Boolean,
     allowOtherProvidersFallback: Boolean = true,
+    disableThinking: Boolean = true,
     onStreamText: (String) -> Unit = {},
   ): Result<String?> {
     var lastError: Throwable? = null
 
     if (keys.hasGeminiKey) {
-      val geminiModels = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
-      for (modelId in geminiModels) {
-        val direct =
-          try {
-            callGeminiUserKeyApi(
-              apiKey = keys.geminiKey.trim(),
-              modelId = modelId,
-              systemInstruction = systemInstruction,
-              prompt = prompt,
-              useGoogleSearch = useGoogleSearchIfKey,
-              onStreamText = onStreamText,
-            )
-          } catch (e: CancellationException) {
-            throw e
-          } catch (e: Exception) {
-            lastError = e
-            Log.w(TAG, "Optional Gemini key call failed for $modelId", e)
-            if (e.isTimeoutError()) break
-            null
-          }
-        if (!direct.isNullOrBlank()) return Result.success(direct)
-      }
+      val geminiAttempt =
+        tryGeminiUserKeyModels(
+          apiKey = keys.geminiKey.trim(),
+          systemInstruction = systemInstruction,
+          prompt = prompt,
+          useGoogleSearch = useGoogleSearchIfKey,
+          disableThinking = disableThinking,
+          onStreamText = onStreamText,
+        )
+      geminiAttempt.getOrNull()?.let { return Result.success(it) }
+      lastError = geminiAttempt.exceptionOrNull()
     }
 
     if (!allowOtherProvidersFallback) {
@@ -1040,13 +1152,14 @@ class MultiAiResearchEngine(
               modelId = modelId,
               systemInstruction = systemInstruction,
               prompt = prompt,
+              onStreamText = onStreamText,
             )
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
             lastError = e
             Log.w(TAG, "Optional OpenRouter/Groq key call failed for $modelId", e)
-            if (e.isTimeoutError()) break
+            if (e.isTimeoutError() || e.isFatalAuthOrConfigError()) break
             null
           }
         if (!direct.isNullOrBlank()) return Result.success(direct)
@@ -1056,8 +1169,8 @@ class MultiAiResearchEngine(
     if (keys.hasCloudflareKey) {
       val cfModels =
         listOf(
-          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
           "@cf/meta/llama-3.1-8b-instruct-fast",
+          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         )
       for (modelId in cfModels) {
         val direct =
@@ -1068,13 +1181,14 @@ class MultiAiResearchEngine(
               modelId = modelId,
               systemInstruction = systemInstruction,
               prompt = prompt,
+              onStreamText = onStreamText,
             )
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
             lastError = e
             Log.w(TAG, "Optional Cloudflare Workers AI call failed for $modelId", e)
-            if (e.isTimeoutError()) break
+            if (e.isTimeoutError() || e.isFatalAuthOrConfigError()) break
             null
           }
         if (!direct.isNullOrBlank()) return Result.success(direct)
@@ -1088,6 +1202,7 @@ class MultiAiResearchEngine(
     primaryModel: String,
     systemInstruction: String,
     prompt: String,
+    allowSecondaryRetry: Boolean = true,
     onStreamText: (String) -> Unit = {},
   ): String {
     val secondaryModel =
@@ -1098,12 +1213,13 @@ class MultiAiResearchEngine(
         modelId = primaryModel,
         systemInstruction = systemInstruction,
         prompt = prompt,
+        timeoutMs = if (allowSecondaryRetry) AI_TIMEOUT_MS else FIREBASE_TIMEOUT_MS,
         onStreamText = onStreamText,
       )
     } catch (e: CancellationException) {
       throw e
     } catch (primaryErr: Exception) {
-      if (primaryErr.isTimeoutError()) {
+      if (!allowSecondaryRetry || primaryErr.isTimeoutError() || primaryErr.isFatalAuthOrConfigError()) {
         throw primaryErr
       }
       Log.e(TAG, "Firebase AI call failed for $primaryModel, retrying with $secondaryModel", primaryErr)
@@ -1112,6 +1228,7 @@ class MultiAiResearchEngine(
           modelId = secondaryModel,
           systemInstruction = systemInstruction,
           prompt = prompt,
+          timeoutMs = AI_TIMEOUT_MS,
           onStreamText = onStreamText,
         )
       } catch (e: CancellationException) {
@@ -1127,6 +1244,7 @@ class MultiAiResearchEngine(
     modelId: String,
     systemInstruction: String,
     prompt: String,
+    timeoutMs: Long = AI_TIMEOUT_MS,
     onStreamText: (String) -> Unit = {},
   ): String {
     val model =
@@ -1144,7 +1262,7 @@ class MultiAiResearchEngine(
 
     val accumulated = StringBuilder()
     return try {
-      withTimeout(AI_TIMEOUT_MS) {
+      withTimeout(timeoutMs) {
         model.generateContentStream(prompt).collect { chunk ->
           val piece = chunk.text.orEmpty()
           if (piece.isNotEmpty()) {
@@ -1158,7 +1276,7 @@ class MultiAiResearchEngine(
         streamed
       } else {
         val unary =
-          withTimeout(AI_TIMEOUT_MS) {
+          withTimeout(timeoutMs) {
             model.generateContent(prompt)
           }
         val text = unary.text?.trim().orEmpty()
@@ -1172,18 +1290,260 @@ class MultiAiResearchEngine(
     } catch (e: TimeoutCancellationException) {
       val partial = accumulated.toString().trim()
       if (partial.isNotEmpty()) {
-        Log.w(TAG, "Firebase AI stream hit ${AI_TIMEOUT_MS / 1000}s cap with partial output for $modelId")
+        Log.w(TAG, "Firebase AI stream hit ${timeoutMs / 1000}s cap with partial output for $modelId")
         partial
       } else {
-        Log.e(TAG, "Firebase AI timed out after ${AI_TIMEOUT_MS / 1000}s for $modelId", e)
+        Log.e(TAG, "Firebase AI timed out after ${timeoutMs / 1000}s for $modelId", e)
         throw AiTimeoutException(
-          "AI request timed out after ${AI_TIMEOUT_MS / 1000} seconds. Please check your connection and try again.",
+          "AI request timed out after ${timeoutMs / 1000} seconds. Please check your connection and try again.",
           e,
         )
       }
     } catch (e: CancellationException) {
       throw e
     }
+  }
+
+  /**
+   * Generates a real AI illustration (saved to app-private storage) or structured diagram
+   * whenever an answer is deep, long, or hard to explain purely in words.
+   */
+  suspend fun generateVisualExplanation(
+    context: Context,
+    question: String,
+    answerText: String,
+  ): VisualExplanationResult? =
+    withContext(Dispatchers.IO) {
+      val cleanQuestion = sanitizePlainTextQuestion(question)
+      val keys = keysStore.getKeys()
+
+      // If user explicitly asked for a flowchart/mindmap/chart, build crisp native diagram first.
+      if (DiagramChartParser.isDiagramOrChartRequest(cleanQuestion)) {
+        val spec = generateStructuredDiagram(keys, cleanQuestion, answerText)
+        if (spec != null) {
+          return@withContext VisualExplanationResult(
+            caption = spec.title,
+            diagramSpec = spec,
+          )
+        }
+      }
+
+      val imagePrompt =
+        buildString {
+          append("Create a clean, modern educational visual diagram / illustration explaining: ")
+          append(cleanQuestion.take(180))
+          append(". Visual focus: ")
+          append(answerText.replace(Regex("[#*`]+"), " ").replace(Regex("\\s+"), " ").take(260))
+          append(". Dark minimalist obsidian aesthetic, crisp high-contrast shapes, clear visual storytelling, no cluttered tiny text.")
+        }
+
+      val generatedBitmap =
+        tryGenerateCloudflareImage(keys, imagePrompt)
+          ?: tryGenerateFirebaseImage(imagePrompt)
+          ?: tryGenerateGeminiKeyImage(keys, imagePrompt)
+
+      if (generatedBitmap != null) {
+        val savedPath = saveVisualBitmap(context, generatedBitmap)
+        generatedBitmap.recycle()
+        if (savedPath != null) {
+          return@withContext VisualExplanationResult(
+            imagePath = savedPath,
+            caption = "Visual breakdown: ${cleanQuestion.take(64)}",
+          )
+        }
+      }
+
+      // Structured visual diagram fallback when raster image gen is not enabled on the current tier.
+      val fallbackDiagram = generateStructuredDiagram(keys, cleanQuestion, answerText)
+      if (fallbackDiagram != null) {
+        return@withContext VisualExplanationResult(
+          caption = fallbackDiagram.title,
+          diagramSpec = fallbackDiagram,
+        )
+      }
+
+      null
+    }
+
+  private suspend fun tryGenerateCloudflareImage(
+    keys: FreeAiKeys,
+    imagePrompt: String,
+  ): Bitmap? {
+    if (!keys.hasCloudflareKey) return null
+    val models =
+      listOf(
+        "@cf/black-forest-labs/flux-1-schnell",
+        "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+      )
+    for (modelId in models) {
+      val bmp =
+        runCatching {
+          withTimeout(IMAGE_TIMEOUT_MS) {
+            val endpoint =
+              "https://api.cloudflare.com/client/v4/accounts/${keys.cloudflareAccountId.trim()}/ai/run/$modelId"
+            val payload = JSONObject().put("prompt", imagePrompt.take(700))
+            val request =
+              Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer ${keys.cloudflareApiToken.trim()}")
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(request).execute().use { response ->
+              if (!response.isSuccessful) return@use null
+              val contentType = response.header("Content-Type").orEmpty().lowercase()
+              val bytes = response.body?.bytes() ?: return@use null
+              if (contentType.contains("application/json")) {
+                val json = JSONObject(bytes.toString(Charsets.UTF_8))
+                val b64 = json.optJSONObject("result")?.optString("image").orEmpty()
+                if (b64.isBlank()) return@use null
+                val decoded = Base64.decode(b64, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(decoded, 0, decoded.size)
+              } else {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+              }
+            }
+          }
+        }.onFailure {
+          if (it is CancellationException) throw it
+          Log.w(TAG, "Cloudflare image gen failed for $modelId: ${it.message}")
+        }.getOrNull()
+      if (bmp != null) return bmp
+    }
+    return null
+  }
+
+  private suspend fun tryGenerateFirebaseImage(imagePrompt: String): Bitmap? {
+    if (!isFirebaseAvailable()) return null
+    return runCatching {
+      withTimeout(IMAGE_TIMEOUT_MS) {
+        val imageModel =
+          Firebase.ai.generativeModel(
+            modelName = MODEL_GEMINI_IMAGE,
+            generationConfig =
+              generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE)
+              },
+          )
+        val response = imageModel.generateContent(imagePrompt)
+        response.candidates.firstOrNull()
+          ?.content
+          ?.parts
+          ?.filterIsInstance<ImagePart>()
+          ?.firstOrNull()
+          ?.image
+      }
+    }.onFailure {
+      if (it is CancellationException) throw it
+      Log.w(TAG, "Firebase image gen skipped/failed: ${it.message}")
+    }.getOrNull()
+  }
+
+  private suspend fun tryGenerateGeminiKeyImage(
+    keys: FreeAiKeys,
+    imagePrompt: String,
+  ): Bitmap? {
+    if (!keys.hasGeminiKey) return null
+    val apiKey = keys.geminiKey.trim()
+    val imageModels = listOf("gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation")
+    for (modelId in imageModels) {
+      val bmp =
+        runCatching {
+          withTimeout(IMAGE_TIMEOUT_MS) {
+            val url =
+              "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
+            val payload =
+              JSONObject()
+                .put(
+                  "contents",
+                  JSONArray().put(
+                    JSONObject().put(
+                      "parts",
+                      JSONArray().put(JSONObject().put("text", imagePrompt)),
+                    ),
+                  ),
+                )
+                .put(
+                  "generationConfig",
+                  JSONObject().put(
+                    "responseModalities",
+                    JSONArray().put("TEXT").put("IMAGE"),
+                  ),
+                )
+            val request =
+              Request.Builder()
+                .url(url)
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(request).execute().use { response ->
+              if (!response.isSuccessful) return@use null
+              val json = JSONObject(response.body?.string().orEmpty())
+              val parts =
+                json.optJSONArray("candidates")
+                  ?.optJSONObject(0)
+                  ?.optJSONObject("content")
+                  ?.optJSONArray("parts")
+                  ?: return@use null
+              for (i in 0 until parts.length()) {
+                val inlineData =
+                  parts.optJSONObject(i)?.optJSONObject("inlineData")
+                    ?: parts.optJSONObject(i)?.optJSONObject("inline_data")
+                val b64 = inlineData?.optString("data").orEmpty()
+                if (b64.isNotBlank()) {
+                  val decoded = Base64.decode(b64, Base64.DEFAULT)
+                  return@use BitmapFactory.decodeByteArray(decoded, 0, decoded.size)
+                }
+              }
+              null
+            }
+          }
+        }.onFailure {
+          if (it is CancellationException) throw it
+          Log.w(TAG, "Gemini REST image gen failed for $modelId: ${it.message}")
+        }.getOrNull()
+      if (bmp != null) return bmp
+    }
+    return null
+  }
+
+  private suspend fun generateStructuredDiagram(
+    keys: FreeAiKeys,
+    question: String,
+    answerText: String,
+  ): VisualDiagramSpec? {
+    val diagramPrompt =
+      DiagramChartParser.buildDiagramPrompt(
+        "Create a clear visual diagram summarizing: $question\nKey context: ${answerText.take(600)}",
+      )
+    val raw =
+      runCatching {
+        withTimeout(14_000L) {
+          queryBestAvailableAi(
+            keys = keys,
+            primaryFirebaseModel = MODEL_GEMINI_LITE,
+            systemInstruction =
+              "You convert complex explanations into one crisp [DIAGRAM_SPEC]...[/DIAGRAM_SPEC] JSON block. Output ONLY valid [DIAGRAM_SPEC]...[/DIAGRAM_SPEC] JSON with 4 to 7 short node labels (under 22 chars each).",
+            prompt = diagramPrompt,
+            disableThinking = true,
+          )
+        }
+      }.onFailure {
+        if (it is CancellationException) throw it
+      }.getOrNull() ?: return null
+    return DiagramChartParser.parseFromResponse(raw, question.take(36)).second
+  }
+
+  private fun saveVisualBitmap(context: Context, bitmap: Bitmap): String? {
+    return runCatching {
+      val dir = File(context.filesDir, "vesper_visuals").apply { mkdirs() }
+      val file = File(dir, "visual_${UUID.randomUUID()}.png")
+      FileOutputStream(file).use { out ->
+        bitmap.compress(Bitmap.CompressFormat.PNG, 92, out)
+      }
+      file.absolutePath
+    }.onFailure {
+      Log.w(TAG, "Failed to save visual image", it)
+    }.getOrNull()
   }
 
   private fun buildEffectiveSystemPrompt(
@@ -1216,6 +1576,7 @@ class MultiAiResearchEngine(
     systemInstruction: String,
     prompt: String,
     useGoogleSearch: Boolean,
+    disableThinking: Boolean = true,
     onStreamText: (String) -> Unit = {},
   ): String =
     withContext(Dispatchers.IO) {
@@ -1239,6 +1600,15 @@ class MultiAiResearchEngine(
               ),
             ),
           )
+          if (modelId.startsWith("gemini-2.5-flash")) {
+            put(
+              "generationConfig",
+              JSONObject().put(
+                "thinkingConfig",
+                JSONObject().put("thinkingBudget", if (disableThinking) 0 else 1024),
+              ),
+            )
+          }
           if (useGoogleSearch) {
             put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
           }
@@ -1295,6 +1665,7 @@ class MultiAiResearchEngine(
     systemInstruction: String,
     prompt: String,
     useGoogleSearch: Boolean,
+    disableThinking: Boolean = true,
     onStreamText: (String) -> Unit = {},
   ): GeminiApiResult =
     withContext(Dispatchers.IO) {
@@ -1318,6 +1689,15 @@ class MultiAiResearchEngine(
               ),
             ),
           )
+          if (modelId.startsWith("gemini-2.5-flash")) {
+            put(
+              "generationConfig",
+              JSONObject().put(
+                "thinkingConfig",
+                JSONObject().put("thinkingBudget", if (disableThinking) 0 else 1024),
+              ),
+            )
+          }
           if (useGoogleSearch) {
             put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
           }
@@ -1398,11 +1778,13 @@ class MultiAiResearchEngine(
     modelId: String,
     systemInstruction: String,
     prompt: String,
+    onStreamText: (String) -> Unit = {},
   ): String =
     withContext(Dispatchers.IO) {
       val payload =
         JSONObject().apply {
           put("model", modelId)
+          put("stream", true)
           put(
             "messages",
             JSONArray()
@@ -1425,19 +1807,51 @@ class MultiAiResearchEngine(
         builder.post(payload.toString().toRequestBody("application/json".toMediaType())).build()
 
       client.newCall(request).execute().use { response ->
-        val raw = response.body?.string().orEmpty()
         if (!response.isSuccessful) {
+          val raw = response.body?.string().orEmpty()
           throw IOException("Provider HTTP ${response.code}: ${extractErrorMessage(raw)}")
         }
-        val json = JSONObject(raw)
-        val content =
-          json.optJSONArray("choices")
-            ?.optJSONObject(0)
-            ?.optJSONObject("message")
-            ?.optString("content")
-            .orEmpty()
-            .trim()
-        content.ifEmpty { throw IOException("Empty provider completion") }
+        val contentType = response.header("Content-Type").orEmpty().lowercase()
+        if (!contentType.contains("text/event-stream")) {
+          val raw = response.body?.string().orEmpty()
+          val json = JSONObject(raw)
+          val content =
+            json.optJSONArray("choices")
+              ?.optJSONObject(0)
+              ?.optJSONObject("message")
+              ?.optString("content")
+              .orEmpty()
+              .let(::stripThinkingTags)
+              .trim()
+          return@use content.ifEmpty { throw IOException("Empty provider completion") }
+        }
+
+        val source = response.body?.source() ?: throw IOException("Empty provider stream")
+        val textBuilder = StringBuilder()
+        while (true) {
+          val line = source.readUtf8Line() ?: break
+          val trimmed = line.trim()
+          if (!trimmed.startsWith("data:")) continue
+          val dataJson = trimmed.removePrefix("data:").trim()
+          if (dataJson.isEmpty() || dataJson == "[DONE]") continue
+          val chunkJson = runCatching { JSONObject(dataJson) }.getOrNull() ?: continue
+          val delta =
+            chunkJson.optJSONArray("choices")
+              ?.optJSONObject(0)
+              ?.optJSONObject("delta")
+              ?.optString("content")
+              .orEmpty()
+          if (delta.isNotEmpty()) {
+            textBuilder.append(delta)
+            val cleaned = stripThinkingTags(textBuilder.toString())
+            if (cleaned.isNotBlank()) {
+              onStreamText(cleaned)
+            }
+          }
+        }
+        stripThinkingTags(textBuilder.toString()).trim().ifEmpty {
+          throw IOException("Empty provider completion")
+        }
       }
     }
 
@@ -1446,6 +1860,7 @@ class MultiAiResearchEngine(
     models: List<String>,
     systemInstruction: String,
     prompt: String,
+    onStreamText: (String) -> Unit = {},
   ): String? {
     for (modelId in models) {
       val out =
@@ -1456,12 +1871,13 @@ class MultiAiResearchEngine(
             modelId = modelId,
             systemInstruction = systemInstruction,
             prompt = prompt,
+            onStreamText = onStreamText,
           )
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
           Log.w(TAG, "Cloudflare Workers AI call failed for $modelId", e)
-          if (e.isTimeoutError()) break
+          if (e.isTimeoutError() || e.isFatalAuthOrConfigError()) break
           null
         }
       if (!out.isNullOrBlank()) return out
@@ -1475,6 +1891,7 @@ class MultiAiResearchEngine(
     modelId: String,
     systemInstruction: String,
     prompt: String,
+    onStreamText: (String) -> Unit = {},
   ): String =
     withContext(Dispatchers.IO) {
       val cleanAccountId = accountId.trim()
@@ -1492,7 +1909,7 @@ class MultiAiResearchEngine(
         JSONObject().apply {
           put("model", modelId)
           put("messages", messages)
-          put("stream", false)
+          put("stream", true)
         }
 
       val request =
@@ -1504,34 +1921,73 @@ class MultiAiResearchEngine(
           .build()
 
       client.newCall(request).execute().use { response ->
-        val raw = response.body?.string().orEmpty()
         if (!response.isSuccessful) {
+          val raw = response.body?.string().orEmpty()
           throw IOException("Cloudflare HTTP ${response.code}: ${extractErrorMessage(raw)}")
         }
-        val json = JSONObject(raw)
-        val openAiStyle =
-          json.optJSONArray("choices")
-            ?.optJSONObject(0)
-            ?.optJSONObject("message")
-            ?.optString("content")
-            .orEmpty()
-            .trim()
-        val nativeResultObj = json.optJSONObject("result")
-        val nativeResponse =
-          nativeResultObj?.optString("response").orEmpty().trim().ifEmpty {
-            nativeResultObj
-              ?.optJSONArray("choices")
+        val contentType = response.header("Content-Type").orEmpty().lowercase()
+        if (!contentType.contains("text/event-stream")) {
+          val raw = response.body?.string().orEmpty()
+          val json = JSONObject(raw)
+          val openAiStyle =
+            json.optJSONArray("choices")
               ?.optJSONObject(0)
               ?.optJSONObject("message")
               ?.optString("content")
               .orEmpty()
               .trim()
+          val nativeResultObj = json.optJSONObject("result")
+          val nativeResponse =
+            nativeResultObj?.optString("response").orEmpty().trim().ifEmpty {
+              nativeResultObj
+                ?.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content")
+                .orEmpty()
+                .trim()
+            }
+          return@use openAiStyle.ifEmpty { nativeResponse }.ifEmpty {
+            throw IOException("Empty Cloudflare Workers AI response")
           }
-        openAiStyle.ifEmpty { nativeResponse }.ifEmpty {
+        }
+
+        val source = response.body?.source() ?: throw IOException("Empty Cloudflare stream")
+        val textBuilder = StringBuilder()
+        while (true) {
+          val line = source.readUtf8Line() ?: break
+          val trimmed = line.trim()
+          if (!trimmed.startsWith("data:")) continue
+          val dataJson = trimmed.removePrefix("data:").trim()
+          if (dataJson.isEmpty() || dataJson == "[DONE]") continue
+          val chunkJson = runCatching { JSONObject(dataJson) }.getOrNull() ?: continue
+          val delta =
+            chunkJson.optJSONArray("choices")
+              ?.optJSONObject(0)
+              ?.optJSONObject("delta")
+              ?.optString("content")
+              .orEmpty()
+              .ifEmpty { chunkJson.optString("response").orEmpty() }
+          if (delta.isNotEmpty()) {
+            textBuilder.append(delta)
+            val cleaned = stripThinkingTags(textBuilder.toString())
+            if (cleaned.isNotBlank()) {
+              onStreamText(cleaned)
+            }
+          }
+        }
+        stripThinkingTags(textBuilder.toString()).trim().ifEmpty {
           throw IOException("Empty Cloudflare Workers AI response")
         }
       }
     }
+
+  private fun stripThinkingTags(raw: String): String {
+    if (!raw.contains("<think>", ignoreCase = true)) return raw
+    val closedRemoved = raw.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "")
+    val openIdx = closedRemoved.indexOf("<think>", ignoreCase = true)
+    return if (openIdx >= 0) closedRemoved.substring(0, openIdx).trim() else closedRemoved.trim()
+  }
 
   private fun extractErrorMessage(rawBody: String): String {
     return runCatching {
@@ -1549,18 +2005,27 @@ class MultiAiResearchEngine(
   }
 
   companion object {
-    private val MEDICAL_WORD_REGEX =
+    private val MEDICAL_QUESTION_REGEX =
       Regex(
         "\\b(" +
-          "symptom|symptoms|fever|headache|migraine|cough|sore throat|cold|flu|infection|" +
+          "symptom|symptoms|fever|headache|migraine|cough|sore throat|flu|strep|" +
+          "common cold|head cold|chest cold|cold and flu|" +
           "antibiotic|antibiotics|medication|medications|medicine|medicines|prescription|" +
-          "dosage|dose|physician|diagnosis|diagnose|disease|illness|nausea|vomiting|" +
-          "diarrhea|rash|allergy|allergic|asthma|diabetes|hypertension|cholesterol|" +
+          "dosage|physician|doctor|dermatologist|cardiologist|pediatrician|" +
+          "medical diagnosis|diagnose my|diagnosed with|illness|nausea|vomiting|" +
+          "diarrhea|skin rash|hives|allergy|allergic reaction|asthma|diabetes|hypertension|" +
           "ibuprofen|acetaminophen|paracetamol|tylenol|aspirin|amoxicillin|metformin|" +
-          "insulin|chest pain|shortness of breath|dizziness|swelling|vaccine|vaccination|" +
-          "medical advice|health condition|blood pressure|heart rate|side effects?|mental health|" +
-          "anxiety|depression|stomach ache|back pain|joint pain|muscle pain|painkiller" +
+          "insulin|chest pain|shortness of breath|dizziness|vertigo|vaccine|vaccination|" +
+          "medical advice|health condition|blood pressure|heart rate|side effects? of|" +
+          "clinical depression|anxiety disorder|panic attack|stomach ache|back pain|joint pain|painkiller|painkillers|" +
+          "swollen|swelling in|infected wound|urinary tract|blood sugar|pregnancy|pregnant|first aid|cpr" +
           ")\\b",
+        RegexOption.IGNORE_CASE,
+      )
+
+    private val NON_MEDICAL_CONTEXT_REGEX =
+      Regex(
+        "\\b(cold start|cold weather|cold climate|cold water|cold coffee|cold brew|cold drink|cold shoulder|cold war|ice cold|diagnose (this|the|my|a)? ?(error|bug|issue|crash|code|build|network|app|pc|laptop|car)|great depression|economic depression)\\b",
         RegexOption.IGNORE_CASE,
       )
 
@@ -1568,8 +2033,44 @@ class MultiAiResearchEngine(
       userPrompt: String,
       assistantResponse: String = "",
     ): Boolean {
-      return MEDICAL_WORD_REGEX.containsMatchIn(userPrompt) ||
-        MEDICAL_WORD_REGEX.containsMatchIn(assistantResponse)
+      val cleanPrompt = userPrompt.trim()
+      if (cleanPrompt.isEmpty()) return false
+      val maskedPrompt = NON_MEDICAL_CONTEXT_REGEX.replace(cleanPrompt, " ")
+      return MEDICAL_QUESTION_REGEX.containsMatchIn(maskedPrompt)
+    }
+
+    fun shouldExplainVisually(
+      userPrompt: String,
+      answerText: String,
+      isBeastReport: Boolean = false,
+    ): Boolean {
+      val lowerPrompt = userPrompt.lowercase()
+      val explicitVisualCue =
+        DiagramChartParser.isDiagramOrChartRequest(userPrompt) ||
+          lowerPrompt.contains("explain with image") ||
+          lowerPrompt.contains("with an image") ||
+          lowerPrompt.contains("with images") ||
+          lowerPrompt.contains("visual") ||
+          lowerPrompt.contains("illustrat") ||
+          lowerPrompt.contains("picture") ||
+          lowerPrompt.contains("anatomy") ||
+          lowerPrompt.contains("architecture") ||
+          lowerPrompt.contains("how does ") ||
+          lowerPrompt.contains("how do ") ||
+          lowerPrompt.contains("how it works") ||
+          lowerPrompt.contains("cycle") ||
+          lowerPrompt.contains("mechanism")
+
+      if (explicitVisualCue && answerText.length >= 160) return true
+      val isDeepLongAnswer = isBeastReport || answerText.length >= 650 || answerText.count { it == '\n' } >= 8
+      if (!isDeepLongAnswer) return false
+
+      // Skip images for purely code-only or quick administrative prompts.
+      val isCodeDumpOnly =
+        lowerPrompt.startsWith("write code") ||
+          lowerPrompt.startsWith("fix this error") ||
+          lowerPrompt.contains("```")
+      return !isCodeDumpOnly
     }
 
     const val VOICE_MODE_INSTRUCTION =
@@ -1579,6 +2080,7 @@ class MultiAiResearchEngine(
       """
       You are Vesper, an intelligent personal AI assistant.
       Infer user intent cleanly from verbs, file types, and context.
+      Write in clean, well-paced minimalist paragraphs. Use concise section titles only when structuring deep or multi-part explanations, and never use decorative emojis or repetitive markdown clutter.
       Only ask for clarification using generic placeholder examples if a request is completely ambiguous.
       For any medical, health, symptom, or medication-related question, provide educational information only—never diagnose conditions or prescribe treatments—and advise consulting a physician or healthcare professional.
       Whenever a user mentions receiving an .apk file on WhatsApp, Telegram, or SMS (such as wedding cards, courier tracking, traffic challan, bank KYC, or modded apps), immediately warn them clearly about Android SMS-stealing and account-hijacking malware, strongly advise against installing unknown APKs, and invite them to use Vesper's safe upload button to check the file's SHA-256 hash without executing it.

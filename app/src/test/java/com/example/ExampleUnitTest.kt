@@ -152,6 +152,47 @@ class ExampleUnitTest {
     assertTrue(MultiAiResearchEngine.isMedicalHealthTopic("What dosage of ibuprofen should I take for a headache?"))
     assertTrue(MultiAiResearchEngine.isMedicalHealthTopic("I have a fever and sore throat symptoms"))
     assertFalse(MultiAiResearchEngine.isMedicalHealthTopic("Compare memory safety in Rust vs Zig"))
+    assertFalse(MultiAiResearchEngine.isMedicalHealthTopic("Why is my iced coffee cold?"))
+    assertFalse(MultiAiResearchEngine.isMedicalHealthTopic("Diagnose why my Gradle build failed"))
+    assertFalse(MultiAiResearchEngine.isMedicalHealthTopic("Explain the Great Depression in 1929"))
+    assertFalse(
+      MultiAiResearchEngine.isMedicalHealthTopic(
+        userPrompt = "",
+        assistantResponse = "Fever, dosage, and physician advice should not trigger without a medical prompt.",
+      ),
+    )
+  }
+
+  @Test
+  fun visualExplainerHeuristicTriggersForDeepAndVisualQuestions() {
+    assertTrue(
+      MultiAiResearchEngine.shouldExplainVisually(
+        userPrompt = "How does photosynthesis work?",
+        answerText = "Photosynthesis converts sunlight, water, and carbon dioxide into glucose and oxygen inside plant chloroplasts across light-dependent and Calvin cycle reactions.",
+        isBeastReport = false,
+      ),
+    )
+    assertTrue(
+      MultiAiResearchEngine.shouldExplainVisually(
+        userPrompt = "Explain neural networks",
+        answerText = "A".repeat(700),
+        isBeastReport = false,
+      ),
+    )
+    assertFalse(
+      MultiAiResearchEngine.shouldExplainVisually(
+        userPrompt = "What is the capital of France?",
+        answerText = "Paris is the capital of France.",
+        isBeastReport = false,
+      ),
+    )
+    assertFalse(
+      MultiAiResearchEngine.shouldExplainVisually(
+        userPrompt = "Write code for binary search in Kotlin",
+        answerText = "```kotlin\n" + "fun bs() {}\n".repeat(40) + "\n```",
+        isBeastReport = false,
+      ),
+    )
   }
 
   @Test

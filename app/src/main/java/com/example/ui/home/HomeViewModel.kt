@@ -10,12 +10,14 @@ import com.example.ai.BeastPerspectives
 import com.example.ai.BeastStepProgress
 import com.example.ai.CallerIdResearchEngine
 import com.example.ai.CallerIdResult
+import com.example.ai.DiagramChartParser
 import com.example.ai.FreeAiModel
 import com.example.ai.InteractiveQuizData
 import com.example.ai.MissingAiConfigException
 import com.example.ai.MultiAiResearchEngine
 import com.example.ai.PersonalMemoryExtractor
 import com.example.ai.QuizParser
+import com.example.ai.VisualDiagramSpec
 import com.example.automation.AutomationProgressState
 import com.example.automation.ParsedAutomationWorkflow
 import com.example.automation.VesperAutomationEngine
@@ -126,6 +128,10 @@ data class ChatMessage(
   val quizData: InteractiveQuizData? = null,
   val citedVaultDocs: List<String> = emptyList(),
   val citations: List<com.example.ai.SearchCitation> = emptyList(),
+  val visualImagePath: String? = null,
+  val visualImageCaption: String? = null,
+  val diagramSpec: VisualDiagramSpec? = null,
+  val isVisualGenerating: Boolean = false,
 )
 
 @Immutable
@@ -149,6 +155,7 @@ data class HomeUiState(
   val pendingAttachment: AttachmentFile? = null,
   val isListening: Boolean = false,
   val isGenerating: Boolean = false,
+  val isAssemblingResponse: Boolean = false,
   val liveSynthesisStatus: String? = null,
   val speakingMessageId: String? = null,
   val copiedMessageId: String? = null,
@@ -386,6 +393,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         pendingAttachment = null,
         isListening = false,
         isGenerating = false,
+        isAssemblingResponse = false,
         liveSynthesisStatus = null,
         beastProgress = null,
         speakingMessageId = null,
@@ -413,6 +421,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         pendingAttachment = null,
         isListening = false,
         isGenerating = false,
+        isAssemblingResponse = false,
         liveSynthesisStatus = null,
         beastProgress = null,
         speakingMessageId = null,
@@ -503,6 +512,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
           pendingAttachment = null,
           isListening = false,
           isGenerating = false,
+          isAssemblingResponse = false,
           liveSynthesisStatus = null,
         )
       }
@@ -576,6 +586,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         pendingAttachment = null,
         isListening = false,
         isGenerating = true,
+        isAssemblingResponse = false,
         liveSynthesisStatus =
           when {
             detectedPhoneNumber != null -> "Running 4-AI Caller ID lookup…"
@@ -1012,11 +1023,21 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val researchResult =
               try {
                 if (useBeastMode) {
-                  _uiState.update { it.copy(beastProgress = BeastStepProgress()) }
+                  _uiState.update {
+                    it.copy(
+                      beastProgress = BeastStepProgress(),
+                      isAssemblingResponse = false,
+                    )
+                  }
                   researchEngine.askBeastFourAngle(
                     plainTextQuestion = effectiveQuestion,
                     onProgress = { progress ->
-                      _uiState.update { it.copy(beastProgress = progress) }
+                      _uiState.update {
+                        it.copy(
+                          beastProgress = progress,
+                          isAssemblingResponse = progress.isSynthesizing,
+                        )
+                      }
                     },
                     personalContext = combinedPersonalContext,
                     isVoiceMode = isVoiceTurn,
@@ -1060,7 +1081,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     ChatMessage(
                       id = assistantMessageId,
                       isUser = false,
-                      text = "AI request timed out after 40 seconds. Please check your connection and try again.",
+                      text = "AI request timed out. Please check your connection and try again.",
                       category = ResponseCategory.RESEARCH,
                       attributionTags = listOf("ERROR"),
                     ),
@@ -1092,7 +1113,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 researchResult.text
               }
 
-            val (visibleText, parsedQuiz) =
+            val (quizFreeText, parsedQuiz) =
               if (isQuizRequest) {
                 QuizParser.parseQuizFromResponse(
                   rawResponse = rawResponseText,
@@ -1102,6 +1123,28 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
               } else {
                 rawResponseText to null
               }
+
+            val (visibleText, parsedDiagram) =
+              if (!isQuizRequest &&
+                (quizFreeText.contains("[DIAGRAM_SPEC]", ignoreCase = true) ||
+                  quizFreeText.contains("```mermaid", ignoreCase = true))
+              ) {
+                DiagramChartParser.parseFromResponse(
+                  rawResponse = quizFreeText,
+                  fallbackTitle = promptText.take(36),
+                )
+              } else {
+                quizFreeText to null
+              }
+
+            val shouldGenerateVisual =
+              parsedDiagram == null &&
+                !isQuizRequest &&
+                MultiAiResearchEngine.shouldExplainVisually(
+                  userPrompt = promptText,
+                  answerText = visibleText,
+                  isBeastReport = researchResult.isBeastReport,
+                )
 
             appendAssistantMessage(
               threadId = threadId,
@@ -1120,17 +1163,28 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                       if (isApkScam) addAll(listOf("SECURITY SHIELD", "APK SCAM GUARD"))
                       if (citedVaultDocs.isNotEmpty()) add("KNOWLEDGE VAULT")
                       if (parsedQuiz != null) add("INTERACTIVE QUIZ")
+                      if (parsedDiagram != null) add(parsedDiagram.type.badgeLabel)
                       addAll(researchResult.attributionTags)
                     }.distinct(),
                   rawPerspectives = researchResult.rawPerspectives,
                   isMedicalSafetyRequired =
-                    MultiAiResearchEngine.isMedicalHealthTopic(promptText, visibleText),
+                    MultiAiResearchEngine.isMedicalHealthTopic(promptText),
                   offerApkHashScan = isApkScam,
                   quizData = parsedQuiz,
                   citedVaultDocs = citedVaultDocs,
                   citations = researchResult.citations,
+                  diagramSpec = parsedDiagram,
+                  isVisualGenerating = shouldGenerateVisual,
                 ),
             )
+            if (shouldGenerateVisual) {
+              launchVisualExplanation(
+                threadId = threadId,
+                messageId = assistantMessageId,
+                promptText = promptText,
+                answerText = visibleText,
+              )
+            }
             if (isVoiceTurn) {
               ttsManager.speak(
                 messageId = assistantMessageId,
@@ -1141,6 +1195,63 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
           }
         }
       }
+  }
+
+  private fun launchVisualExplanation(
+    threadId: String,
+    messageId: String,
+    promptText: String,
+    answerText: String,
+  ) {
+    viewModelScope.launch {
+      val visual =
+        runCatching {
+          researchEngine.generateVisualExplanation(
+            context = appContext,
+            question = promptText,
+            answerText = answerText,
+          )
+        }.getOrNull()
+
+      var persistedThreads: List<ConversationThread>? = null
+      var persistedThread: ConversationThread? = null
+      _uiState.update { state ->
+        val updateMsg: (ChatMessage) -> ChatMessage = { item ->
+          if (item.id == messageId) {
+            item.copy(
+              isVisualGenerating = false,
+              visualImagePath = visual?.imagePath ?: item.visualImagePath,
+              visualImageCaption = visual?.caption ?: item.visualImageCaption,
+              diagramSpec = visual?.diagramSpec ?: item.diagramSpec,
+              attributionTags =
+                if (visual != null) (item.attributionTags + "VISUAL EXPLAINER").distinct()
+                else item.attributionTags,
+            )
+          } else {
+            item
+          }
+        }
+        val updatedMessages =
+          if (state.activeThreadId == threadId) state.messages.map(updateMsg) else state.messages
+        val updatedThreads =
+          state.threads.map { thread ->
+            if (thread.id == threadId) {
+              thread.copy(messages = thread.messages.map(updateMsg)).also { persistedThread = it }
+            } else {
+              thread
+            }
+          }
+        persistedThreads = updatedThreads
+        state.copy(messages = updatedMessages, threads = updatedThreads)
+      }
+
+      val acctKey = currentAccountKey
+      val changed = persistedThread
+      val allThreads = persistedThreads
+      if (visual != null && acctKey != null && changed != null && allThreads != null) {
+        chatHistoryStore.saveThread(acctKey, allThreads, changed)
+      }
+    }
   }
 
   fun onSaveOnceConfirmed(username: String, passwordChars: CharArray) {
@@ -1269,6 +1380,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         pendingAttachment = null,
         isListening = false,
         isGenerating = false,
+        isAssemblingResponse = false,
         liveSynthesisStatus = null,
         beastProgress = null,
         speakingMessageId = null,
@@ -1286,6 +1398,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         pendingAttachment = null,
         isListening = false,
         isGenerating = false,
+        isAssemblingResponse = false,
         liveSynthesisStatus = null,
         beastProgress = null,
         speakingMessageId = null,
@@ -1948,7 +2061,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
       state.copy(
         messages = nextMessages,
-        liveSynthesisStatus = "Streaming response…",
+        isAssemblingResponse = true,
+        liveSynthesisStatus = "Assembling response…",
         beastProgress = null,
       )
     }
@@ -1990,6 +2104,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
       state.copy(
         messages = nextMessages,
         isGenerating = false,
+        isAssemblingResponse = false,
         liveSynthesisStatus = null,
         beastProgress = null,
         threads = nextThreads,

@@ -17,6 +17,7 @@ import androidx.activity.result.launch
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -50,6 +51,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -82,7 +84,9 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.DrawerValue
@@ -137,7 +141,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -171,6 +178,9 @@ import com.example.vault.SaveOnceCredentialSheet
 import com.example.vault.VaultHubBottomSheet
 import com.example.voice.VesperVoiceLanguageDetector
 import com.example.voice.VoiceLanguageOption
+import java.io.File
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -537,6 +547,14 @@ fun HomeScreen(
                         securityScanPickerLauncher.launch(arrayOf("*/*"))
                       },
                       onSpeak = { viewModel.toggleSpeakMessage(msg.id) },
+                      onShowSnackbar = { snackMessage ->
+                        coroutineScope.launch {
+                          snackbarHostState.showSnackbar(
+                            message = snackMessage,
+                            duration = SnackbarDuration.Short,
+                          )
+                        }
+                      },
                     )
                   }
                 }
@@ -547,7 +565,7 @@ fun HomeScreen(
                       BeastResearchProgressCard(progress = beast)
                     } else {
                       LiveSynthesisIndicator(
-                        statusLine = uiState.liveSynthesisStatus ?: stringResource(R.string.tag_processing),
+                        isAssembling = uiState.isAssemblingResponse,
                       )
                     }
                   }
@@ -1174,6 +1192,7 @@ private fun AssistantResponseBlock(
   onCopyHash: (String) -> Unit,
   onLaunchSafeFileScan: () -> Unit,
   onSpeak: () -> Unit,
+  onShowSnackbar: (String) -> Unit,
 ) {
   val context = LocalContext.current
   val tokens = VesperTokens.colors
@@ -1228,7 +1247,17 @@ private fun AssistantResponseBlock(
       }
     }
 
-    Text(text = message.text, style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary)
+    StylishMarkdownText(
+      text = message.text,
+      baseStyle = MaterialTheme.typography.bodyLarge,
+      baseColor = tokens.textPrimary,
+      modifier = Modifier.testTag("assistant_markdown_body_${message.id}"),
+    )
+
+    VisualExplanationSection(
+      message = message,
+      onShowSnackbar = onShowSnackbar,
+    )
 
     if (message.citations.isNotEmpty()) {
       Column(
@@ -1403,11 +1432,8 @@ private fun AssistantResponseBlock(
       RawPerspectivesDrawer(perspectives = perspectives)
     }
 
-    // Automatic Medical Safety Notice for health, symptom, or medication responses
-    if (
-      message.isMedicalSafetyRequired ||
-      MultiAiResearchEngine.isMedicalHealthTopic("", message.text)
-    ) {
+    // Automatic Medical Safety Notice only for actual medical/health questions
+    if (message.isMedicalSafetyRequired) {
       MedicalSafetyNoticeBox()
     }
 
@@ -1551,10 +1577,10 @@ private fun RawPerspectivesDrawer(perspectives: BeastPerspectives) {
 
           HorizontalDivider(color = tokens.hairlineBorder)
 
-          Text(
+          StylishMarkdownText(
             text = tabContents.getOrElse(selectedTab) { "" },
-            style = MaterialTheme.typography.bodyMedium,
-            color = tokens.textPrimary,
+            baseStyle = MaterialTheme.typography.bodyMedium,
+            baseColor = tokens.textPrimary,
           )
         }
       }
@@ -1673,6 +1699,262 @@ private fun SubtleIconAction(
   }
 }
 
+private val FUNNY_SEARCH_STATUS_WORDS =
+  listOf(
+    "Cooking…",
+    "Hacking…",
+    "Illuminating…",
+    "Frying…",
+    "Brewing neural espresso…",
+    "Foraging live sources…",
+  )
+
+private val FUNNY_BEAST_STATUS_WORDS =
+  listOf(
+    "Cooking 4-angle intel…",
+    "Hacking parallel feeds…",
+    "Illuminating blind spots…",
+    "Frying cross-checks…",
+  )
+
+private val SERIOUS_ASSEMBLING_WORDS =
+  listOf(
+    "Assembling response…",
+    "Synthesizing verified findings…",
+    "Structuring final output…",
+  )
+
+@Composable
+private fun ThreeDotOrbitIndicator(
+  modifier: Modifier = Modifier,
+  color: Color = VesperTokens.colors.accentSilverBlue,
+) {
+  val transition = rememberInfiniteTransition(label = "three_dot_orbit")
+  val rotationDeg by
+    transition.animateFloat(
+      initialValue = 0f,
+      targetValue = 360f,
+      animationSpec = infiniteRepeatable(tween(durationMillis = 1050, easing = LinearEasing)),
+      label = "orbit_rotation",
+    )
+
+  Canvas(modifier = modifier.size(18.dp)) {
+    val cx = size.width / 2f
+    val cy = size.height / 2f
+    val orbitRadius = size.minDimension * 0.34f
+    val baseDotRadius = (size.minDimension * 0.145f).coerceAtLeast(1.8f)
+
+    for (i in 0 until 3) {
+      val angleRad = Math.toRadians((rotationDeg + i * 120f).toDouble())
+      val dx = cx + (orbitRadius * cos(angleRad)).toFloat()
+      val dy = cy + (orbitRadius * sin(angleRad)).toFloat()
+      val alpha =
+        when (i) {
+          0 -> 1f
+          1 -> 0.68f
+          else -> 0.42f
+        }
+      val radiusScale =
+        when (i) {
+          0 -> 1.08f
+          1 -> 0.94f
+          else -> 0.82f
+        }
+      drawCircle(
+        color = color.copy(alpha = alpha),
+        radius = baseDotRadius * radiusScale,
+        center = Offset(dx, dy),
+      )
+    }
+  }
+}
+
+@Composable
+private fun VisualExplanationSection(
+  message: ChatMessage,
+  onShowSnackbar: (String) -> Unit,
+) {
+  val context = LocalContext.current
+  val tokens = VesperTokens.colors
+  var showFullImageDialog by remember { mutableStateOf(false) }
+
+  if (message.isVisualGenerating) {
+    val pillShape = RoundedCornerShape(14.dp)
+    Surface(
+      color = tokens.elevatedSurface,
+      shape = pillShape,
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .hairlineBorder(pillShape, tokens.hairlineBorder)
+          .testTag("visual_explainer_loading_${message.id}"),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+      ) {
+        ThreeDotOrbitIndicator(color = tokens.accentSilverBlue)
+        Text(
+          text = stringResource(R.string.visual_explainer_generating),
+          style = MaterialTheme.typography.labelMedium,
+          color = tokens.accentSilverBlue,
+        )
+      }
+    }
+  }
+
+  val imagePath = message.visualImagePath
+  if (!imagePath.isNullOrBlank()) {
+    val imageFile = remember(imagePath) { File(imagePath) }
+    if (imageFile.exists()) {
+      val cardShape = RoundedCornerShape(16.dp)
+      Surface(
+        color = tokens.elevatedSurface,
+        shape = cardShape,
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .hairlineBorder(cardShape, tokens.capsuleBorder)
+            .testTag("visual_image_card_${message.id}"),
+      ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Box(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) { showFullImageDialog = true },
+          ) {
+            SubcomposeAsyncImage(
+              model = imageFile,
+              contentDescription = message.visualImageCaption ?: "Visual explanation",
+              contentScale = ContentScale.FillWidth,
+              modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+            )
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier
+                  .align(Alignment.TopEnd)
+                  .padding(10.dp)
+                  .size(32.dp)
+                  .clip(CircleShape)
+                  .background(tokens.canvasBackground.copy(alpha = 0.72f)),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.ZoomIn,
+                contentDescription = "Expand visual",
+                tint = tokens.textPrimary,
+                modifier = Modifier.size(16.dp),
+              )
+            }
+          }
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+          ) {
+            Text(
+              text = message.visualImageCaption ?: "Visual breakdown",
+              style = MaterialTheme.typography.bodySmall,
+              color = tokens.textSecondary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            IconButton(
+              onClick = {
+                runCatching {
+                  val uri =
+                    FileProvider.getUriForFile(
+                      context,
+                      "${context.packageName}.fileprovider",
+                      imageFile,
+                    )
+                  val shareIntent =
+                    Intent(Intent.ACTION_SEND).apply {
+                      type = "image/png"
+                      putExtra(Intent.EXTRA_STREAM, uri)
+                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                  context.startActivity(Intent.createChooser(shareIntent, "Share visual explanation"))
+                }.onFailure {
+                  onShowSnackbar("Unable to share image right now")
+                }
+              },
+              modifier = Modifier.size(48.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Share,
+                contentDescription = "Share visual explanation",
+                tint = tokens.accentSilverBlue,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        }
+      }
+
+      if (showFullImageDialog) {
+        Dialog(
+          onDismissRequest = { showFullImageDialog = false },
+          properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier =
+              Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.94f))
+                .clickable { showFullImageDialog = false }
+                .padding(16.dp),
+          ) {
+            SubcomposeAsyncImage(
+              model = imageFile,
+              contentDescription = message.visualImageCaption ?: "Visual explanation",
+              contentScale = ContentScale.Fit,
+              modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)),
+            )
+            IconButton(
+              onClick = { showFullImageDialog = false },
+              modifier =
+                Modifier
+                  .align(Alignment.TopEnd)
+                  .statusBarsPadding()
+                  .size(48.dp)
+                  .clip(CircleShape)
+                  .background(tokens.elevatedSurface),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "Close visual preview",
+                tint = tokens.textPrimary,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  message.diagramSpec?.let { spec ->
+    InteractiveDiagramCard(
+      spec = spec,
+      onPngExported = { success, savedPath ->
+        if (success) {
+          onShowSnackbar("Visual diagram exported to ${savedPath?.substringAfterLast('/') ?: "PNG"}")
+        } else {
+          onShowSnackbar("Unable to export visual diagram")
+        }
+      },
+    )
+  }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BeastResearchProgressCard(progress: BeastStepProgress) {
@@ -1685,6 +1967,16 @@ private fun BeastResearchProgressCard(progress: BeastStepProgress) {
       animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
       label = "beast_pulse_alpha",
     )
+
+  var funnyWordIndex by remember { mutableIntStateOf(0) }
+  LaunchedEffect(progress.isSynthesizing) {
+    if (!progress.isSynthesizing) {
+      while (true) {
+        delay(1350L)
+        funnyWordIndex = (funnyWordIndex + 1) % FUNNY_BEAST_STATUS_WORDS.size
+      }
+    }
+  }
 
   val steps =
     listOf(
@@ -1747,54 +2039,76 @@ private fun BeastResearchProgressCard(progress: BeastStepProgress) {
 
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Box(
-          modifier =
-            Modifier
-              .size(6.dp)
-              .clip(CircleShape)
-              .background(tokens.accentSilverBlue.copy(alpha = pulse)),
-        )
-        Text(
-          text =
-            if (progress.isSynthesizing) stringResource(R.string.beast_synthesizing_report)
-            else "Running 4-angle parallel research…",
-          style = MaterialTheme.typography.bodySmall,
-          color = if (progress.isSynthesizing) tokens.accentSilverBlue else tokens.textSecondary,
-        )
+        ThreeDotOrbitIndicator(color = tokens.accentSilverBlue)
+        val statusText =
+          if (progress.isSynthesizing) stringResource(R.string.beast_synthesizing_report)
+          else FUNNY_BEAST_STATUS_WORDS[funnyWordIndex]
+        AnimatedContent(
+          targetState = statusText,
+          transitionSpec = { fadeIn(tween(180)).togetherWith(fadeOut(tween(140))) },
+          label = "beast_status_word",
+        ) { targetText ->
+          Text(
+            text = targetText,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (progress.isSynthesizing) tokens.accentSilverBlue else tokens.textSecondary,
+          )
+        }
       }
     }
   }
 }
 
 @Composable
-private fun LiveSynthesisIndicator(statusLine: String) {
+private fun LiveSynthesisIndicator(
+  isAssembling: Boolean,
+) {
   val tokens = VesperTokens.colors
-  val pulse by
-    rememberInfiniteTransition(label = "synthesis").animateFloat(
-      initialValue = 0.28f,
-      targetValue = 1f,
-      animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-      label = "synthesis_alpha",
-    )
+  var funnyWordIndex by remember { mutableIntStateOf(0) }
+  var seriousWordIndex by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(isAssembling) {
+    if (isAssembling) {
+      seriousWordIndex = 0
+      while (true) {
+        delay(2200L)
+        seriousWordIndex = (seriousWordIndex + 1) % SERIOUS_ASSEMBLING_WORDS.size
+      }
+    } else {
+      funnyWordIndex = 0
+      while (true) {
+        delay(1300L)
+        funnyWordIndex = (funnyWordIndex + 1) % FUNNY_SEARCH_STATUS_WORDS.size
+      }
+    }
+  }
+
+  val displayedStatus =
+    if (isAssembling) {
+      SERIOUS_ASSEMBLING_WORDS[seriousWordIndex]
+    } else {
+      FUNNY_SEARCH_STATUS_WORDS[funnyWordIndex]
+    }
+
   Row(
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
     modifier = Modifier.testTag("live_synthesis_status"),
   ) {
-    Box(
-      modifier =
-        Modifier
-          .size(6.dp)
-          .clip(CircleShape)
-          .background(tokens.accentSilverBlue.copy(alpha = pulse)),
-    )
-    Text(
-      text = statusLine,
-      style = MaterialTheme.typography.bodySmall,
-      color = tokens.accentSilverBlue,
-    )
+    ThreeDotOrbitIndicator(color = tokens.accentSilverBlue)
+    AnimatedContent(
+      targetState = displayedStatus,
+      transitionSpec = { fadeIn(tween(180)).togetherWith(fadeOut(tween(140))) },
+      label = "live_status_word",
+    ) { targetText ->
+      Text(
+        text = targetText,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (isAssembling) tokens.textPrimary else tokens.accentSilverBlue,
+      )
+    }
   }
 }
 

@@ -3,4 +3,7 @@
     <cache-path
         name="vesper_captures"
         path="vesper_captures/" />
+    <files-path
+        name="vesper_visuals"
+        path="vesper_visuals/" />
 </paths>
