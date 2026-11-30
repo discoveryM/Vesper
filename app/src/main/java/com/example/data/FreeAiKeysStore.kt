@@ -12,29 +12,31 @@ import kotlinx.coroutines.flow.asStateFlow
 @Immutable
 data class FreeAiKeys(
   val geminiKey: String = "",
-  val perplexityKey: String = "",
   val openRouterOrGroqKey: String = "",
   val safeBrowsingKey: String = "",
   val virusTotalKey: String = "",
+  val cloudflareAccountId: String = "",
+  val cloudflareApiToken: String = "",
 ) {
   val hasGeminiKey: Boolean get() = geminiKey.isNotBlank()
-  val hasPerplexityKey: Boolean get() = perplexityKey.isNotBlank()
   val hasOpenRouterOrGroqKey: Boolean get() = openRouterOrGroqKey.isNotBlank()
   val hasSafeBrowsingKey: Boolean get() = safeBrowsingKey.isNotBlank()
   val hasVirusTotalKey: Boolean get() = virusTotalKey.isNotBlank()
+  val hasCloudflareKey: Boolean
+    get() = cloudflareAccountId.isNotBlank() && cloudflareApiToken.isNotBlank()
   val hasAnyKey: Boolean
     get() =
       hasGeminiKey ||
-        hasPerplexityKey ||
         hasOpenRouterOrGroqKey ||
+        hasCloudflareKey ||
         hasSafeBrowsingKey ||
         hasVirusTotalKey
   val configuredCount: Int
     get() =
       listOf(
         hasGeminiKey,
-        hasPerplexityKey,
         hasOpenRouterOrGroqKey,
+        hasCloudflareKey,
         hasSafeBrowsingKey,
         hasVirusTotalKey,
       ).count { it }
@@ -55,30 +57,34 @@ class FreeAiKeysStore(context: Context) {
 
   fun saveKeys(
     geminiKey: String,
-    perplexityKey: String,
     openRouterOrGroqKey: String,
     safeBrowsingKey: String = _keysFlow.value.safeBrowsingKey,
     virusTotalKey: String = _keysFlow.value.virusTotalKey,
+    cloudflareAccountId: String = _keysFlow.value.cloudflareAccountId,
+    cloudflareApiToken: String = _keysFlow.value.cloudflareApiToken,
   ) {
     val cleanGemini = geminiKey.trim()
-    val cleanPerplexity = perplexityKey.trim()
     val cleanOpenRouter = openRouterOrGroqKey.trim()
     val cleanSafeBrowsing = safeBrowsingKey.trim()
     val cleanVirusTotal = virusTotalKey.trim()
+    val cleanCfAccountId = cloudflareAccountId.trim()
+    val cleanCfApiToken = cloudflareApiToken.trim()
     prefs.edit()
       .putString(KEY_GEMINI, cleanGemini)
-      .putString(KEY_PERPLEXITY, cleanPerplexity)
       .putString(KEY_OPENROUTER_GROQ, cleanOpenRouter)
       .putString(KEY_SAFE_BROWSING, cleanSafeBrowsing)
       .putString(KEY_VIRUS_TOTAL, cleanVirusTotal)
+      .putString(KEY_CLOUDFLARE_ACCOUNT_ID, cleanCfAccountId)
+      .putString(KEY_CLOUDFLARE_API_TOKEN, cleanCfApiToken)
       .apply()
     _keysFlow.value =
       FreeAiKeys(
         geminiKey = cleanGemini,
-        perplexityKey = cleanPerplexity,
         openRouterOrGroqKey = cleanOpenRouter,
         safeBrowsingKey = cleanSafeBrowsing,
         virusTotalKey = cleanVirusTotal,
+        cloudflareAccountId = cleanCfAccountId,
+        cloudflareApiToken = cleanCfApiToken,
       )
   }
 
@@ -86,10 +92,11 @@ class FreeAiKeysStore(context: Context) {
     val current = _keysFlow.value
     saveKeys(
       geminiKey = current.geminiKey,
-      perplexityKey = current.perplexityKey,
       openRouterOrGroqKey = current.openRouterOrGroqKey,
       safeBrowsingKey = current.safeBrowsingKey,
       virusTotalKey = virusTotalKey,
+      cloudflareAccountId = current.cloudflareAccountId,
+      cloudflareApiToken = current.cloudflareApiToken,
     )
   }
 
@@ -98,14 +105,60 @@ class FreeAiKeysStore(context: Context) {
     _keysFlow.value = FreeAiKeys()
   }
 
-  private fun readKeys(): FreeAiKeys =
-    FreeAiKeys(
-      geminiKey = prefs.getString(KEY_GEMINI, "").orEmpty(),
-      perplexityKey = prefs.getString(KEY_PERPLEXITY, "").orEmpty(),
-      openRouterOrGroqKey = prefs.getString(KEY_OPENROUTER_GROQ, "").orEmpty(),
-      safeBrowsingKey = prefs.getString(KEY_SAFE_BROWSING, "").orEmpty(),
-      virusTotalKey = prefs.getString(KEY_VIRUS_TOTAL, "").orEmpty(),
+  private fun readKeys(): FreeAiKeys {
+    val openRouterOrGroq =
+      prefs.getString(KEY_OPENROUTER_GROQ, "").orEmpty().ifBlank {
+        readBuildConfigSecret("GROQ_API_KEY").ifBlank {
+          readBuildConfigSecret("OPENROUTER_API_KEY")
+        }
+      }
+    val cfAccountId =
+      prefs.getString(KEY_CLOUDFLARE_ACCOUNT_ID, "").orEmpty().ifBlank {
+        readBuildConfigSecret("CLOUDFLARE_ACCOUNT_ID").ifBlank {
+          readBuildConfigSecret("CLOUDFARE_ACCOUNTID")
+        }
+      }
+    val cfApiToken =
+      prefs.getString(KEY_CLOUDFLARE_API_TOKEN, "").orEmpty().ifBlank {
+        readBuildConfigSecret("CLOUDFLARE_API_TOKEN").ifBlank {
+          readBuildConfigSecret("CLOUDFLARE_API_KEY").ifBlank {
+            readBuildConfigSecret("CLOUDFARE_API")
+          }
+        }
+      }
+    return FreeAiKeys(
+      geminiKey =
+        prefs.getString(KEY_GEMINI, "").orEmpty().ifBlank {
+          readBuildConfigSecret("GEMINI_API_KEY")
+        },
+      openRouterOrGroqKey = openRouterOrGroq,
+      safeBrowsingKey =
+        prefs.getString(KEY_SAFE_BROWSING, "").orEmpty().ifBlank {
+          readBuildConfigSecret("SAFE_BROWSING_API_KEY")
+        },
+      virusTotalKey =
+        prefs.getString(KEY_VIRUS_TOTAL, "").orEmpty().ifBlank {
+          readBuildConfigSecret("VIRUSTOTAL_API_KEY")
+        },
+      cloudflareAccountId = cfAccountId,
+      cloudflareApiToken = cfApiToken,
     )
+  }
+
+  private fun readBuildConfigSecret(fieldName: String): String {
+    val value =
+      runCatching {
+        val field = com.example.BuildConfig::class.java.getField(fieldName)
+        (field.get(null) as? String)?.trim().orEmpty()
+      }.getOrDefault("")
+    if (
+      value.startsWith("YOUR_", ignoreCase = true) ||
+        value.endsWith("_DEFAULT_VALUE", ignoreCase = true)
+    ) {
+      return ""
+    }
+    return value
+  }
 
   private fun createEncryptedPrefs(appContext: Context): SharedPreferences {
     val masterKey =
@@ -125,9 +178,10 @@ class FreeAiKeysStore(context: Context) {
   private companion object {
     const val PREFS_FILE_NAME = "vesper_encrypted_free_ai_keys"
     const val KEY_GEMINI = "gemini_free_api_key"
-    const val KEY_PERPLEXITY = "perplexity_api_key"
     const val KEY_OPENROUTER_GROQ = "openrouter_or_groq_free_key"
     const val KEY_SAFE_BROWSING = "google_safe_browsing_api_key"
     const val KEY_VIRUS_TOTAL = "virustotal_api_key"
+    const val KEY_CLOUDFLARE_ACCOUNT_ID = "cloudflare_account_id"
+    const val KEY_CLOUDFLARE_API_TOKEN = "cloudflare_api_token"
   }
 }

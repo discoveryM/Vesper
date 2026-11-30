@@ -34,8 +34,8 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun sixDistinctAiEnginesConfigured() {
-    assertEquals(6, FreeAiModel.entries.size)
+  fun sevenFreeAiEnginesConfigured() {
+    assertEquals(7, FreeAiModel.entries.size)
     assertEquals(
       listOf(
         "Gemini 3.8 Flash",
@@ -43,6 +43,7 @@ class ExampleUnitTest {
         "Live Web Search",
         "DeepSeek R1 Reasoning",
         "Fast Lite / Llama 3.3",
+        "Cloudflare Workers AI",
         "Beast All-in-One Research",
       ),
       FreeAiModel.entries.map { it.displayName },
@@ -85,9 +86,9 @@ class ExampleUnitTest {
     assertFalse(empty.hasAnyKey)
     assertEquals(0, empty.configuredCount)
 
-    val groq = FreeAiKeys(perplexityKey = "pplx-test", openRouterOrGroqKey = "gsk_test")
+    val groq = FreeAiKeys(geminiKey = "AIzaTest", openRouterOrGroqKey = "gsk_test")
     assertTrue(groq.hasAnyKey)
-    assertTrue(groq.hasPerplexityKey)
+    assertTrue(groq.hasGeminiKey)
     assertTrue(groq.isGroqKey)
     assertEquals(2, groq.configuredCount)
   }
@@ -346,9 +347,16 @@ class ExampleUnitTest {
         geminiKey = "AIzaTest",
         safeBrowsingKey = "AIzaSbTest",
         virusTotalKey = "vt12345",
+        cloudflareAccountId = "cf_acct_123",
+        cloudflareApiToken = "cf_token_abc",
       )
     assertTrue(keys.hasSafeBrowsingKey)
     assertTrue(keys.hasVirusTotalKey)
-    assertEquals(3, keys.configuredCount)
+    assertTrue(keys.hasCloudflareKey)
+    assertEquals(4, keys.configuredCount)
+
+    val partialCf = FreeAiKeys(cloudflareAccountId = "cf_acct_only")
+    assertFalse(partialCf.hasCloudflareKey)
+    assertFalse(partialCf.hasAnyKey)
   }
 }

@@ -106,8 +106,6 @@
     <string name="open_ai_providers">Open AI Providers</string>
     <string name="keys_gemini_label">Google Gemini API Key (Optional)</string>
     <string name="keys_gemini_hint">AIza…</string>
-    <string name="keys_perplexity_label">Perplexity API Key (Optional)</string>
-    <string name="keys_perplexity_hint">pplx-…</string>
     <string name="keys_openrouter_label">OpenRouter / Groq Free Key (Optional)</string>
     <string name="keys_openrouter_hint">sk-or-… or gsk_…</string>
     <string name="keys_save">Save Encrypted Keys</string>

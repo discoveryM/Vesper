@@ -63,6 +63,7 @@ import com.example.voice.VoiceLanguageOption
 import com.example.voice.VoiceLanguageStore
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -71,6 +72,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class ResponseCategory {
   LOCAL_ACTION,
@@ -122,7 +124,7 @@ data class ChatMessage(
   val savedTaskNote: TaskNoteItem? = null,
   val quizData: InteractiveQuizData? = null,
   val citedVaultDocs: List<String> = emptyList(),
-  val offerAiProviderSetup: Boolean = false,
+  val citations: List<com.example.ai.SearchCitation> = emptyList(),
 )
 
 @Immutable
@@ -782,7 +784,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
         // Phase 5: Multi-step UI automation & Save-Once Password Vault check (100% local)
         if (attachment == null) {
-          val workflow = VesperAutomationEngine.parseWorkflowLocally(appContext, promptText)
+          val workflow =
+            withContext(Dispatchers.Default) {
+              VesperAutomationEngine.parseWorkflowLocally(appContext, promptText)
+            }
           if (workflow != null && workflow.requiresLoginSwitch) {
             val savedCred =
               passwordVault.findCredentialForApp(
@@ -815,7 +820,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Phase 2: 100% local SmartAppResolver
-        when (val resolution = resolver.resolveAndExecute(promptText, attachment)) {
+        val resolution =
+          withContext(Dispatchers.Default) {
+            resolver.resolveAndExecute(promptText, attachment)
+          }
+        when (resolution) {
           is AppResolutionResult.Launched -> {
             appendAssistantMessage(
               threadId = threadId,
@@ -923,6 +932,32 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 (_uiState.value.isBeastToggleEnabled ||
                   _uiState.value.selectedModel == FreeAiModel.BEAST_MODE)
             val voiceLangHint = _uiState.value.voiceLanguage.displayLabel
+            var lastStreamEmitMs = 0L
+            val onStreamChunk: (String) -> Unit =
+              if (isQuizRequest) {
+                {}
+              } else {
+                { partialText ->
+                  val now = System.currentTimeMillis()
+                  if (now - lastStreamEmitMs >= 60L || partialText.length <= 24) {
+                    lastStreamEmitMs = now
+                    updateStreamingAssistantMessage(
+                      threadId = threadId,
+                      partialMessage =
+                        ChatMessage(
+                          id = assistantMessageId,
+                          isUser = false,
+                          text = partialText,
+                          category =
+                            if (isApkScam) ResponseCategory.SECURITY_SHIELD
+                            else if (useBeastMode) ResponseCategory.BEAST_RESEARCH
+                            else ResponseCategory.RESEARCH,
+                          attributionTags = listOf("STREAMING"),
+                        ),
+                    )
+                  }
+                }
+              }
             val researchResult =
               try {
                 if (useBeastMode) {
@@ -935,6 +970,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     personalContext = combinedPersonalContext,
                     isVoiceMode = isVoiceTurn,
                     voiceLanguageHint = voiceLangHint,
+                    onStreamText = onStreamChunk,
                   )
                 } else {
                   researchEngine.ask(
@@ -946,6 +982,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     personalContext = combinedPersonalContext,
                     isVoiceMode = isVoiceTurn,
                     voiceLanguageHint = voiceLangHint,
+                    onStreamText = onStreamChunk,
                   )
                 }
               } catch (e: MissingAiConfigException) {
@@ -957,10 +994,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     ChatMessage(
                       id = assistantMessageId,
                       isUser = false,
-                      text = e.localizedMessage ?: "Add a free AI API key in Settings -> AI Providers to activate cloud AI in this build.",
+                      text = e.localizedMessage ?: "Cloud AI is not bundled in this GitHub APK build.",
                       category = ResponseCategory.RESEARCH,
                       attributionTags = listOf("AI SETUP"),
-                      offerAiProviderSetup = true,
                     ),
                 )
                 return@launch
@@ -973,7 +1009,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     ChatMessage(
                       id = assistantMessageId,
                       isUser = false,
-                      text = "AI request timed out after 60 seconds. Please check your connection and try again.",
+                      text = "AI request timed out after 40 seconds. Please check your connection and try again.",
                       category = ResponseCategory.RESEARCH,
                       attributionTags = listOf("ERROR"),
                     ),
@@ -1041,6 +1077,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                   offerApkHashScan = isApkScam,
                   quizData = parsedQuiz,
                   citedVaultDocs = citedVaultDocs,
+                  citations = researchResult.citations,
                 ),
             )
             if (isVoiceTurn) {
@@ -1535,13 +1572,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveFreeAiKeys(
     geminiKey: String,
-    perplexityKey: String,
     openRouterOrGroqKey: String,
     safeBrowsingKey: String = _uiState.value.freeAiKeys.safeBrowsingKey,
   ) {
     keysStore.saveKeys(
       geminiKey = geminiKey,
-      perplexityKey = perplexityKey,
       openRouterOrGroqKey = openRouterOrGroqKey,
       safeBrowsingKey = safeBrowsingKey,
     )
@@ -1825,6 +1860,27 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  private fun updateStreamingAssistantMessage(
+    threadId: String,
+    partialMessage: ChatMessage,
+  ) {
+    _uiState.update { state ->
+      if (state.activeThreadId != threadId) return@update state
+      val exists = state.messages.any { it.id == partialMessage.id }
+      val nextMessages =
+        if (exists) {
+          state.messages.map { if (it.id == partialMessage.id) partialMessage else it }
+        } else {
+          state.messages + partialMessage
+        }
+      state.copy(
+        messages = nextMessages,
+        liveSynthesisStatus = "Streaming response…",
+        beastProgress = null,
+      )
+    }
+  }
+
   private fun appendAssistantMessage(
     threadId: String,
     titleSeed: String,
@@ -1838,7 +1894,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         } else {
           message
         }
-      val nextMessages = state.messages + finalMessage
+      val nextMessages =
+        if (state.messages.any { it.id == finalMessage.id }) {
+          state.messages.map { if (it.id == finalMessage.id) finalMessage else it }
+        } else {
+          state.messages + finalMessage
+        }
       val existing = state.threads.find { it.id == threadId }
       val updatedThread =
         ConversationThread(

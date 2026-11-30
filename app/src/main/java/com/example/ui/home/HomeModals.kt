@@ -189,7 +189,6 @@ private fun SheetCircleOption(
 /**
  * Clean Obsidian Settings Sheet housing:
  * - Volume Button Shortcut (opens VolumeShortcutPopup anytime)
- * - AI Providers (optional API keys; zero-key routing active by default)
  * - Vault & Connected Apps
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -199,11 +198,9 @@ fun SettingsBottomSheet(
   personalIntelligenceEnabled: Boolean,
   savedMemoriesCount: Int,
   hyperModeEnabled: Boolean,
-  configuredKeysCount: Int,
   onOpenPersonalIntelligence: () -> Unit,
   onOpenAdvancedFeatures: () -> Unit,
   onOpenVolumeShortcutPopup: () -> Unit,
-  onOpenAiProviders: () -> Unit,
   onOpenVaultApps: () -> Unit,
   onOpenHelpSupport: () -> Unit,
   onDismiss: () -> Unit,
@@ -286,19 +283,6 @@ fun SettingsBottomSheet(
         onClick = {
           onDismiss()
           onOpenVolumeShortcutPopup()
-        },
-      )
-
-      SettingsActionRow(
-        icon = Icons.Outlined.Key,
-        title = stringResource(R.string.settings_ai_providers_title),
-        subtitle = stringResource(R.string.settings_ai_providers_subtitle),
-        statusBadge = if (configuredKeysCount > 0) "$configuredKeysCount KEYED" else "AUTO",
-        statusActive = true,
-        testTag = "settings_ai_providers_row",
-        onClick = {
-          onDismiss()
-          onOpenAiProviders()
         },
       )
 
@@ -494,172 +478,6 @@ private fun SettingsActionRow(
       tint = tokens.textSecondary,
       modifier = Modifier.size(18.dp),
     )
-  }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun FreeAiKeysSheet(
-  currentKeys: FreeAiKeys,
-  onSave: (String, String, String, String) -> Unit,
-  onClear: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  val tokens = VesperTokens.colors
-  var geminiInput by remember(currentKeys) { mutableStateOf(currentKeys.geminiKey) }
-  var perplexityInput by remember(currentKeys) { mutableStateOf(currentKeys.perplexityKey) }
-  var openRouterInput by remember(currentKeys) { mutableStateOf(currentKeys.openRouterOrGroqKey) }
-  var safeBrowsingInput by remember(currentKeys) { mutableStateOf(currentKeys.safeBrowsingKey) }
-
-  ModalBottomSheet(
-    onDismissRequest = onDismiss,
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    containerColor = tokens.elevatedSurface,
-    contentColor = tokens.textPrimary,
-    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-  ) {
-    Column(
-      verticalArrangement = Arrangement.spacedBy(14.dp),
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          .navigationBarsPadding()
-          .padding(horizontal = 24.dp, vertical = 14.dp),
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.Key,
-            contentDescription = null,
-            tint = tokens.accentSilverBlue,
-            modifier = Modifier.size(18.dp),
-          )
-          Text(
-            text = stringResource(R.string.keys_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = tokens.textPrimary,
-          )
-        }
-        if (currentKeys.hasAnyKey) {
-          Box(
-            modifier =
-              Modifier
-                .clip(CircleShape)
-                .background(tokens.userBubble)
-                .hairlineBorder(CircleShape, tokens.hairlineBorder)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-          ) {
-            Text(
-              text = stringResource(R.string.keys_saved_badge),
-              style = MaterialTheme.typography.bodySmall,
-              color = tokens.statusGreen,
-            )
-          }
-        }
-      }
-
-      Text(
-        text = stringResource(R.string.keys_subtitle),
-        style = MaterialTheme.typography.bodySmall,
-        color = tokens.textSecondary,
-      )
-
-      HorizontalDivider(color = tokens.hairlineBorder)
-
-      EncryptedKeyInputField(
-        label = stringResource(R.string.keys_gemini_label),
-        placeholder = stringResource(R.string.keys_gemini_hint),
-        value = geminiInput,
-        onValueChange = { geminiInput = it },
-        testTag = "gemini_key_input",
-      )
-
-      EncryptedKeyInputField(
-        label = stringResource(R.string.keys_perplexity_label),
-        placeholder = stringResource(R.string.keys_perplexity_hint),
-        value = perplexityInput,
-        onValueChange = { perplexityInput = it },
-        testTag = "perplexity_key_input",
-      )
-
-      EncryptedKeyInputField(
-        label = stringResource(R.string.keys_openrouter_label),
-        placeholder = stringResource(R.string.keys_openrouter_hint),
-        value = openRouterInput,
-        onValueChange = { openRouterInput = it },
-        testTag = "openrouter_key_input",
-      )
-
-      EncryptedKeyInputField(
-        label = stringResource(R.string.keys_safebrowsing_label),
-        placeholder = stringResource(R.string.keys_safebrowsing_hint),
-        value = safeBrowsingInput,
-        onValueChange = { safeBrowsingInput = it },
-        testTag = "safebrowsing_key_input",
-      )
-
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        if (currentKeys.hasAnyKey) {
-          Box(
-            contentAlignment = Alignment.Center,
-            modifier =
-              Modifier
-                .minimumInteractiveComponentSize()
-                .clip(CircleShape)
-                .background(tokens.userBubble)
-                .hairlineBorder(CircleShape, tokens.capsuleBorder)
-                .clickable(role = Role.Button) {
-                  geminiInput = ""
-                  perplexityInput = ""
-                  openRouterInput = ""
-                  safeBrowsingInput = ""
-                  onClear()
-                  onDismiss()
-                }
-                .padding(horizontal = 18.dp, vertical = 12.dp)
-                .testTag("clear_keys_button"),
-          ) {
-            Text(
-              text = stringResource(R.string.keys_clear),
-              style = MaterialTheme.typography.labelLarge,
-              color = tokens.textSecondary,
-            )
-          }
-        }
-
-        Button(
-          onClick = {
-            onSave(geminiInput, perplexityInput, openRouterInput, safeBrowsingInput)
-            onDismiss()
-          },
-          shape = CircleShape,
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = tokens.textPrimary,
-              contentColor = tokens.canvasBackground,
-            ),
-          modifier = Modifier.weight(1f).height(48.dp).testTag("save_keys_button"),
-        ) {
-          Text(
-            text = stringResource(R.string.keys_save),
-            style = MaterialTheme.typography.labelLarge,
-          )
-        }
-      }
-
-      Spacer(modifier = Modifier.height(8.dp))
-    }
   }
 }
 

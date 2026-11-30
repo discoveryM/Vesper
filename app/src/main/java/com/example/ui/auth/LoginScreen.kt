@@ -3,7 +3,6 @@ package com.example.ui.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.MutableContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
@@ -100,8 +99,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-// Fallback Google Cloud OAuth 2.0 Web Client ID when google-services.json is absent.
+// Fallback Google Cloud OAuth 2.0 Web Client IDs when google-services.json is absent.
 const val WEB_CLIENT_ID = "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com"
+private const val PROVISIONED_WEB_CLIENT_ID =
+  "129269057589-r1cgsnh5pemro34u922bd841c2o3a202.apps.googleusercontent.com"
 
 private val Context.vesperSessionDataStore: DataStore<Preferences> by
   preferencesDataStore(name = "vesper_user_session")
@@ -188,13 +189,14 @@ fun LoginScreen(
 
     val webClientResId =
       context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    val clientId =
-      if (webClientResId != 0) {
-        context.getString(webClientResId)
-      } else {
-        WEB_CLIENT_ID
-      }
-    if (clientId == "YOUR_GOOGLE_WEB_CLIENT_ID" || clientId.isBlank()) {
+    val defaultClientId =
+      if (webClientResId != 0) context.getString(webClientResId).trim() else ""
+    val candidateClientIds =
+      listOf(defaultClientId, PROVISIONED_WEB_CLIENT_ID, WEB_CLIENT_ID.trim())
+        .filter { it.isNotBlank() && it != "YOUR_GOOGLE_WEB_CLIENT_ID" }
+        .distinct()
+
+    if (candidateClientIds.isEmpty()) {
       errorMessage = context.getString(R.string.login_web_client_id_hint)
       return
     }
@@ -206,51 +208,101 @@ fun LoginScreen(
 
     isAuthenticating = true
     coroutineScope.launch {
-      val startMs = SystemClock.elapsedRealtime()
+      var lastAttemptElapsedMs = 0L
       try {
-        val mutableActivityContext = MutableContextWrapper(activity)
-        val credentialManager = CredentialManager.create(mutableActivityContext)
-        val nonce = generateSecureRandomNonce()
+        val credentialManager = CredentialManager.create(activity)
 
-        suspend fun requestWithBottomSheet(): androidx.credentials.GetCredentialResponse {
-          val googleIdOption =
-            GetGoogleIdOption.Builder()
-              .setFilterByAuthorizedAccounts(false)
-              .setAutoSelectEnabled(false)
-              .setServerClientId(clientId)
-              .setNonce(nonce)
-              .build()
-          val fallbackRequest =
-            GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
-          return credentialManager.getCredential(
-            context = mutableActivityContext,
-            request = fallbackRequest,
-          )
-        }
-
-        val result =
-          try {
+        suspend fun authenticateWithClientId(
+          clientId: String,
+        ): androidx.credentials.GetCredentialResponse {
+          val nonce = generateSecureRandomNonce()
+          val siwgStart = SystemClock.elapsedRealtime()
+          lastAttemptElapsedMs = 0L
+          return try {
             val signInOption =
               GetSignInWithGoogleOption.Builder(serverClientId = clientId)
                 .setNonce(nonce)
                 .build()
             val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
             credentialManager.getCredential(
-              context = mutableActivityContext,
+              context = activity,
               request = request,
             )
           } catch (_: NoCredentialException) {
-            requestWithBottomSheet()
+            val sheetStart = SystemClock.elapsedRealtime()
+            try {
+              val googleIdOption =
+                GetGoogleIdOption.Builder()
+                  .setFilterByAuthorizedAccounts(false)
+                  .setAutoSelectEnabled(false)
+                  .setServerClientId(clientId)
+                  .setNonce(nonce)
+                  .build()
+              val fallbackRequest =
+                GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
+              credentialManager.getCredential(
+                context = activity,
+                request = fallbackRequest,
+              )
+            } finally {
+              lastAttemptElapsedMs = SystemClock.elapsedRealtime() - sheetStart
+            }
           } catch (cancelErr: GetCredentialCancellationException) {
-            val elapsed = SystemClock.elapsedRealtime() - startMs
-            if (elapsed < 900L) {
-              Log.w("Auth", "SIWG aborted in ${elapsed}ms, trying GetGoogleIdOption fallback", cancelErr)
-              requestWithBottomSheet()
+            val siwgElapsed = SystemClock.elapsedRealtime() - siwgStart
+            lastAttemptElapsedMs = siwgElapsed
+            if (siwgElapsed < 3500L) {
+              Log.w("Auth", "SIWG aborted in ${siwgElapsed}ms for $clientId, trying GetGoogleIdOption", cancelErr)
+              val sheetStart = SystemClock.elapsedRealtime()
+              try {
+                val googleIdOption =
+                  GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setAutoSelectEnabled(false)
+                    .setServerClientId(clientId)
+                    .setNonce(nonce)
+                    .build()
+                val fallbackRequest =
+                  GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
+                credentialManager.getCredential(
+                  context = activity,
+                  request = fallbackRequest,
+                )
+              } finally {
+                lastAttemptElapsedMs = SystemClock.elapsedRealtime() - sheetStart
+              }
             } else {
               throw cancelErr
             }
           }
+        }
 
+        var authResponse: androidx.credentials.GetCredentialResponse? = null
+        var lastException: Exception? = null
+        for ((index, clientId) in candidateClientIds.withIndex()) {
+          try {
+            authResponse = authenticateWithClientId(clientId)
+            break
+          } catch (e: GetCredentialCancellationException) {
+            lastException = e
+            val hasNext = index < candidateClientIds.lastIndex
+            if (lastAttemptElapsedMs < 3500L && hasNext) {
+              Log.w("Auth", "Client $clientId aborted (${lastAttemptElapsedMs}ms), trying next OAuth client", e)
+              continue
+            } else {
+              throw e
+            }
+          } catch (e: NoCredentialException) {
+            lastException = e
+            if (index < candidateClientIds.lastIndex) {
+              Log.w("Auth", "Client $clientId returned NoCredentialException, trying next OAuth client", e)
+              continue
+            } else {
+              throw e
+            }
+          }
+        }
+
+        val result = authResponse ?: throw (lastException ?: IllegalStateException("Google Sign-In failed."))
         val credential = result.credential
         if (
           credential is CustomCredential &&
@@ -278,24 +330,23 @@ fun LoginScreen(
           errorMessage = "Unsupported credential type returned."
         }
       } catch (e: GetCredentialCancellationException) {
-        val elapsed = SystemClock.elapsedRealtime() - startMs
-        Log.w("Auth", "Google Sign-In cancelled after ${elapsed}ms: ${e.message}", e)
-        if (elapsed < 1200L) {
-          showSha1CopyAction = packageSha1 != null
-          errorMessage =
+        Log.w("Auth", "Google Sign-In cancelled after ${lastAttemptElapsedMs}ms: ${e.message}", e)
+        showSha1CopyAction = packageSha1 != null
+        errorMessage =
+          if (lastAttemptElapsedMs < 3500L) {
             buildString {
-              append("Google Sign-In could not open (${e.message ?: "aborted by Play Services"}). ")
-              append("Verify an Android OAuth Client exists in the same Cloud Project as your Web Client ID for package ")
+              append("Google Sign-In could not complete (${e.message ?: "aborted by Play Services"}). ")
+              append("Verify your Firebase / Google Cloud Android OAuth client has package ")
               append(context.packageName)
               if (packageSha1 != null) {
                 append(" with SHA-1: ")
                 append(packageSha1)
               }
-              append(" (and add your Gmail to OAuth Test Users if in Testing mode), or continue as Guest.")
+              append(" (and add your Gmail to OAuth Test Users if in Testing mode), or tap Continue as Guest.")
             }
-        } else {
-          errorMessage = "Sign-in cancelled."
-        }
+          } else {
+            "Sign-in cancelled. Tap Continue as Guest below, or copy APK SHA-1 if configuring Firebase Auth."
+          }
       } catch (e: NoCredentialException) {
         Log.w("Auth", "NoCredentialException during Google Sign-In: ${e.message}", e)
         showSha1CopyAction = packageSha1 != null

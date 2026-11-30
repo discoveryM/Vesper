@@ -77,7 +77,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.OpenInNew
@@ -195,7 +194,6 @@ fun HomeScreen(
   var showPrivacyCard by remember { mutableStateOf(false) }
   var showAttachmentSheet by remember { mutableStateOf(false) }
   var showVaultAppsSheet by remember { mutableStateOf(false) }
-  var showFreeKeysSheet by remember { mutableStateOf(false) }
   var showSettingsSheet by remember { mutableStateOf(false) }
   var showPersonalIntelligenceSheet by remember { mutableStateOf(false) }
   var inspectingSavedMemoryMessage by remember { mutableStateOf<ChatMessage?>(null) }
@@ -530,7 +528,6 @@ fun HomeScreen(
                         securityScanPickerLauncher.launch(arrayOf("*/*"))
                       },
                       onSpeak = { viewModel.toggleSpeakMessage(msg.id) },
-                      onOpenAiProviders = { showFreeKeysSheet = true },
                     )
                   }
                 }
@@ -742,7 +739,6 @@ fun HomeScreen(
       personalIntelligenceEnabled = uiState.personalIntelligencePrefs.enabled,
       savedMemoriesCount = uiState.personalIntelligencePrefs.memories.size,
       hyperModeEnabled = uiState.hyperModePrefs.hyperModeEnabled,
-      configuredKeysCount = uiState.freeAiKeys.configuredCount,
       onOpenPersonalIntelligence = { showPersonalIntelligenceSheet = true },
       onOpenAdvancedFeatures = {
         isAccessibilityActive = isVesperAccessibilityEnabled(context)
@@ -753,7 +749,6 @@ fun HomeScreen(
         showAdvancedFeaturesSheet = true
       },
       onOpenVolumeShortcutPopup = { showVolumeShortcutPopup = true },
-      onOpenAiProviders = { showFreeKeysSheet = true },
       onOpenVaultApps = { showVaultAppsSheet = true },
       onOpenHelpSupport = { showHelpSupportSheet = true },
       onDismiss = { showSettingsSheet = false },
@@ -840,15 +835,6 @@ fun HomeScreen(
       },
     )
   }
-
-  if (showFreeKeysSheet) {
-    FreeAiKeysSheet(
-      currentKeys = uiState.freeAiKeys,
-      onSave = viewModel::saveFreeAiKeys,
-      onClear = viewModel::clearFreeAiKeys,
-      onDismiss = { showFreeKeysSheet = false },
-    )
-  }
 }
 
 @Composable
@@ -867,7 +853,7 @@ private fun VesperTopBar(
   Row(
     verticalAlignment = Alignment.CenterVertically,
     modifier =
-      Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 4.dp),
+      Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 2.dp),
   ) {
     IconButton(
       onClick = onOpenDrawer,
@@ -895,12 +881,12 @@ private fun VesperTopBar(
     // Center: Free Multi-LLM Selector Pill
     Box(
       contentAlignment = Alignment.Center,
-      modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
+      modifier = Modifier.weight(1f),
     ) {
       val isBeast = selectedModel == FreeAiModel.BEAST_MODE
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier =
           Modifier
             .minimumInteractiveComponentSize()
@@ -908,19 +894,19 @@ private fun VesperTopBar(
             .background(tokens.elevatedSurface)
             .hairlineBorder(CircleShape, if (isBeast) tokens.focusedBorder else tokens.hairlineBorder)
             .clickable(role = Role.Button) { modelMenuExpanded = true }
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 9.dp, vertical = 6.dp)
             .testTag("model_selector_pill"),
       ) {
         Box(
           modifier =
             Modifier
-              .size(6.dp)
+              .size(5.dp)
               .clip(CircleShape)
               .background(if (isBeast) tokens.accentSilverBlue else tokens.statusGreen),
         )
         Text(
           text = selectedModel.pillLabel,
-          style = MaterialTheme.typography.labelMedium,
+          style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
           color = tokens.textPrimary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -930,7 +916,7 @@ private fun VesperTopBar(
           imageVector = Icons.Outlined.KeyboardArrowDown,
           contentDescription = stringResource(R.string.cd_select_ai_model),
           tint = tokens.textSecondary,
-          modifier = Modifier.size(16.dp),
+          modifier = Modifier.size(14.dp),
         )
       }
 
@@ -1184,7 +1170,6 @@ private fun AssistantResponseBlock(
   onCopyHash: (String) -> Unit,
   onLaunchSafeFileScan: () -> Unit,
   onSpeak: () -> Unit,
-  onOpenAiProviders: () -> Unit,
 ) {
   val context = LocalContext.current
   val tokens = VesperTokens.colors
@@ -1241,6 +1226,65 @@ private fun AssistantResponseBlock(
 
     Text(text = message.text, style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary)
 
+    if (message.citations.isNotEmpty()) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = "Sources & References",
+          style = MaterialTheme.typography.labelMedium,
+          color = tokens.textSecondary,
+        )
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          message.citations.forEach { citation ->
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = tokens.elevatedSurface,
+              modifier =
+                Modifier
+                  .hairlineBorder(RoundedCornerShape(8.dp), tokens.capsuleBorder)
+                  .clickable(role = Role.Button) {
+                    runCatching {
+                      val intent =
+                        android.content.Intent(
+                          android.content.Intent.ACTION_VIEW,
+                          android.net.Uri.parse(citation.url),
+                        )
+                      context.startActivity(intent)
+                    }
+                  }
+                  .padding(horizontal = 10.dp, vertical = 6.dp)
+                  .testTag("citation_chip_${citation.url.hashCode()}"),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.Language,
+                  contentDescription = null,
+                  tint = tokens.accentSilverBlue,
+                  modifier = Modifier.size(14.dp),
+                )
+                Text(
+                  text = citation.title.ifBlank { citation.url },
+                  style = MaterialTheme.typography.labelSmall,
+                  color = tokens.accentSilverBlue,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Vesper Security Shield: Link & Phishing Verdict Card
     message.linkVerdict?.let { verdict ->
       LinkSecurityVerdictCard(verdict = verdict)
@@ -1280,34 +1324,6 @@ private fun AssistantResponseBlock(
     // Instant WhatsApp/Telegram/SMS APK Scam Protection safe upload button
     if (message.offerApkHashScan) {
       ApkHashScanPromptButton(onClick = onLaunchSafeFileScan)
-    }
-
-    // 1-Tap AI Providers shortcut when standalone GitHub APK has no bundled Firebase config or keys
-    if (message.offerAiProviderSetup) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier =
-          Modifier
-            .minimumInteractiveComponentSize()
-            .clip(CircleShape)
-            .background(tokens.textPrimary)
-            .clickable(role = Role.Button, onClick = onOpenAiProviders)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .testTag("open_ai_providers_cta_${message.id}"),
-      ) {
-        Icon(
-          imageVector = Icons.Outlined.Key,
-          contentDescription = null,
-          tint = tokens.canvasBackground,
-          modifier = Modifier.size(16.dp),
-        )
-        Text(
-          text = stringResource(R.string.open_ai_providers),
-          style = MaterialTheme.typography.labelLarge,
-          color = tokens.canvasBackground,
-        )
-      }
     }
 
     // Ready-to-Send Boss Deliverable Card (.pptx / .xlsx)
