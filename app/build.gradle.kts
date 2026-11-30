@@ -108,8 +108,7 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
-  // Uncomment to use Firestore:
-  // implementation(libs.firebase.firestore)
+  implementation(libs.firebase.firestore)
 
   // Google Sign-In via Jetpack Credential Manager (no Firebase Auth required)
   implementation(libs.androidx.credentials)

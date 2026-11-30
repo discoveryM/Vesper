@@ -113,7 +113,17 @@ data class UserProfile(
   val email: String? = null,
   val profilePictureUri: String? = null,
   val isGuest: Boolean = false,
-)
+  val uid: String = "",
+) {
+  val accountKey: String
+    get() =
+      when {
+        isGuest -> "guest"
+        uid.isNotBlank() -> uid.trim()
+        !email.isNullOrBlank() -> email.trim().lowercase()
+        else -> "guest"
+      }
+}
 
 class UserSessionStore(private val context: Context) {
   private object Keys {
@@ -122,6 +132,7 @@ class UserSessionStore(private val context: Context) {
     val EMAIL = stringPreferencesKey("email")
     val PROFILE_URI = stringPreferencesKey("profile_picture_uri")
     val IS_GUEST = booleanPreferencesKey("is_guest")
+    val UID = stringPreferencesKey("uid")
   }
 
   val userProfileFlow: Flow<UserProfile?> =
@@ -129,11 +140,13 @@ class UserSessionStore(private val context: Context) {
       if (prefs[Keys.IS_SIGNED_IN] != true) {
         null
       } else {
+        val guest = prefs[Keys.IS_GUEST] == true
         UserProfile(
           firstName = prefs[Keys.FIRST_NAME].orEmpty().ifBlank { "Guest" },
           email = prefs[Keys.EMAIL],
           profilePictureUri = prefs[Keys.PROFILE_URI],
-          isGuest = prefs[Keys.IS_GUEST] == true,
+          isGuest = guest,
+          uid = if (guest) "guest" else prefs[Keys.UID].orEmpty(),
         )
       }
     }
@@ -149,6 +162,7 @@ class UserSessionStore(private val context: Context) {
         prefs.remove(Keys.PROFILE_URI)
       }
       prefs[Keys.IS_GUEST] = profile.isGuest
+      if (profile.uid.isNotBlank()) prefs[Keys.UID] = profile.uid else prefs.remove(Keys.UID)
     }
   }
 
@@ -316,6 +330,9 @@ fun LoginScreen(
                 ?.substringBefore(" ")
                 ?.takeIf { it.isNotBlank() }
               ?: "Friend"
+          val resolvedUid =
+            extractGoogleSubFromIdToken(googleIdCredential.idToken)
+              .ifBlank { googleIdCredential.id.trim().lowercase() }
 
           val profile =
             UserProfile(
@@ -323,6 +340,7 @@ fun LoginScreen(
               email = googleIdCredential.id,
               profilePictureUri = googleIdCredential.profilePictureUri?.toString(),
               isGuest = false,
+              uid = resolvedUid,
             )
           sessionStore.saveProfile(profile)
           onSignInSuccess(profile)
@@ -371,7 +389,7 @@ fun LoginScreen(
     if (isAuthenticating) return
     isAuthenticating = true
     coroutineScope.launch {
-      val guestProfile = UserProfile(firstName = "Guest", email = null, isGuest = true)
+      val guestProfile = UserProfile(firstName = "Guest", email = null, isGuest = true, uid = "guest")
       sessionStore.saveProfile(guestProfile)
       isAuthenticating = false
       onSignInSuccess(guestProfile)
@@ -677,6 +695,16 @@ private fun generateSecureRandomNonce(byteLength: Int = 32): String {
   val randomBytes = ByteArray(byteLength)
   SecureRandom().nextBytes(randomBytes)
   return Base64.encodeToString(randomBytes, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
+}
+
+private fun extractGoogleSubFromIdToken(idToken: String): String {
+  return runCatching {
+    val parts = idToken.split('.')
+    if (parts.size < 2) return@runCatching ""
+    val payloadBytes = Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    val payloadJson = org.json.JSONObject(String(payloadBytes, Charsets.UTF_8))
+    payloadJson.optString("sub").trim()
+  }.getOrDefault("")
 }
 
 @Suppress("DEPRECATION")

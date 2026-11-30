@@ -20,6 +20,7 @@ import com.example.automation.AutomationProgressState
 import com.example.automation.ParsedAutomationWorkflow
 import com.example.automation.VesperAutomationEngine
 import com.example.data.AppVaultStore
+import com.example.data.ChatHistoryStore
 import com.example.data.FreeAiKeys
 import com.example.data.FreeAiKeysStore
 import com.example.data.HyperModePrefs
@@ -183,6 +184,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
   private val appContext = application.applicationContext
   private val appVaultStore = AppVaultStore(appContext)
+  private val chatHistoryStore = ChatHistoryStore(appContext)
   private val keysStore = FreeAiKeysStore(appContext)
   private val hyperModeStore = HyperModeStore(appContext)
   private val personalIntelligenceStore = PersonalIntelligenceStore(appContext)
@@ -199,7 +201,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   private val _uiState =
     MutableStateFlow(
       HomeUiState(
-        threads = defaultThreads(),
+        threads = emptyList(),
         freeAiKeys = keysStore.getKeys(),
         vaultCredentials = passwordVault.credentialsFlow.value,
         biometricLockEnabled = passwordVault.biometricLockFlow.value,
@@ -222,6 +224,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   private var lastVoiceTranscript: String? = null
   private val pendingSavedFactsByMessageId = mutableMapOf<String, List<PersonalMemoryFact>>()
   private var isFlushingOfflineQueue = false
+  private var currentAccountKey: String? = null
+  private var hasLoadedAccountThreads = false
 
   init {
     viewModelScope.launch {
@@ -365,12 +369,59 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun clearAttachment() {
-    _uiState.update { it.copy(pendingAttachment = null) }
+  fun onAccountChanged(accountKey: String) {
+    val normalized = accountKey.trim().ifBlank { "guest" }
+    if (currentAccountKey == normalized && hasLoadedAccountThreads) return
+
+    activeRequestJob?.cancel()
+    ttsManager.stop()
+    currentAccountKey = normalized
+    hasLoadedAccountThreads = true
+    _uiState.update {
+      it.copy(
+        activeThreadId = null,
+        messages = emptyList(),
+        threads = emptyList(),
+        inputText = "",
+        pendingAttachment = null,
+        isListening = false,
+        isGenerating = false,
+        liveSynthesisStatus = null,
+        beastProgress = null,
+        speakingMessageId = null,
+      )
+    }
+    viewModelScope.launch {
+      val loaded = chatHistoryStore.loadThreads(normalized)
+      if (currentAccountKey == normalized) {
+        _uiState.update { it.copy(threads = loaded) }
+      }
+    }
   }
 
-  fun selectVoiceLanguage(option: VoiceLanguageOption) {
-    VoiceLanguageStore.setSelected(appContext, option)
+  fun onSignOutReset() {
+    activeRequestJob?.cancel()
+    ttsManager.stop()
+    currentAccountKey = null
+    hasLoadedAccountThreads = false
+    _uiState.update {
+      it.copy(
+        activeThreadId = null,
+        messages = emptyList(),
+        threads = emptyList(),
+        inputText = "",
+        pendingAttachment = null,
+        isListening = false,
+        isGenerating = false,
+        liveSynthesisStatus = null,
+        beastProgress = null,
+        speakingMessageId = null,
+      )
+    }
+  }
+
+  fun clearAttachment() {
+    _uiState.update { it.copy(pendingAttachment = null) }
   }
 
   fun markVoiceInputTranscript(transcript: String) {
@@ -1166,6 +1217,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
           attachment = chooser.attachment,
           commandText = chooser.commandText,
         )
+      var persistedThreads: List<ConversationThread>? = null
+      var persistedThread: ConversationThread? = null
       _uiState.update { state ->
         val updatedMessages =
           state.messages.map { item ->
@@ -1181,7 +1234,27 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
               item
             }
           }
-        state.copy(messages = updatedMessages)
+        val activeId = state.activeThreadId
+        val updatedThreads =
+          if (activeId == null) {
+            state.threads
+          } else {
+            state.threads.map { thread ->
+              if (thread.id == activeId) {
+                thread.copy(messages = updatedMessages).also { persistedThread = it }
+              } else {
+                thread
+              }
+            }
+          }
+        persistedThreads = updatedThreads
+        state.copy(messages = updatedMessages, threads = updatedThreads)
+      }
+      val acctKey = currentAccountKey
+      val changed = persistedThread
+      val allThreads = persistedThreads
+      if (acctKey != null && changed != null && allThreads != null) {
+        chatHistoryStore.saveThread(acctKey, allThreads, changed)
       }
     }
   }
@@ -1886,6 +1959,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     titleSeed: String,
     message: ChatMessage,
   ) {
+    var persistedThreads: List<ConversationThread>? = null
+    var persistedThread: ConversationThread? = null
     _uiState.update { state ->
       val pendingFacts = pendingSavedFactsByMessageId.remove(message.id).orEmpty()
       val finalMessage =
@@ -1909,39 +1984,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
           timeAgo = "Just now",
           messages = nextMessages,
         )
+      val nextThreads = listOf(updatedThread) + state.threads.filterNot { it.id == threadId }
+      persistedThread = updatedThread
+      persistedThreads = nextThreads
       state.copy(
         messages = nextMessages,
         isGenerating = false,
         liveSynthesisStatus = null,
         beastProgress = null,
-        threads = listOf(updatedThread) + state.threads.filterNot { it.id == threadId },
+        threads = nextThreads,
       )
     }
+    val acctKey = currentAccountKey
+    val changed = persistedThread
+    val allThreads = persistedThreads
+    if (acctKey != null && changed != null && allThreads != null) {
+      viewModelScope.launch {
+        chatHistoryStore.saveThread(acctKey, allThreads, changed)
+      }
+    }
   }
-
-  private fun defaultThreads(): List<ConversationThread> =
-    listOf(
-      ConversationThread(
-        id = "thread_demo_1",
-        title = "Beast Deep Research • Rust vs Zig",
-        preview = "Cross-verified across Gemini + DeepSeek R1",
-        timeAgo = "2h ago",
-        messages =
-          listOf(
-            ChatMessage(
-              id = "d1_u",
-              isUser = true,
-              text = "Compare memory safety models in Rust vs Zig",
-            ),
-            ChatMessage(
-              id = "d1_a",
-              isUser = false,
-              category = ResponseCategory.BEAST_RESEARCH,
-              text =
-                "Rust enforces compile-time ownership and borrow checking to eliminate data races without a runtime GC, while Zig relies on explicit allocator control, compile-time comptime checks, and optional runtime safety assertions.",
-              attributionTags = listOf("GEMINI 2.5 FLASH", "DEEPSEEK R1"),
-            ),
-          ),
-      ),
-    )
 }

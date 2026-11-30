@@ -242,6 +242,15 @@ fun HomeScreen(
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
+  LaunchedEffect(userProfile.accountKey) {
+    viewModel.onAccountChanged(userProfile.accountKey)
+  }
+
+  val handleSignOut: () -> Unit = {
+    viewModel.onSignOutReset()
+    onSignOut()
+  }
+
   // Forward voice command transcribed by floating overlay
   LaunchedEffect(incomingVoiceCommand) {
     if (!incomingVoiceCommand.isNullOrBlank()) {
@@ -422,7 +431,7 @@ fun HomeScreen(
         onSignOut = {
           coroutineScope.launch {
             drawerState.close()
-            onSignOut()
+            handleSignOut()
           }
         },
       )
@@ -447,7 +456,7 @@ fun HomeScreen(
           onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
           onSelectModel = viewModel::selectModel,
           onPrivacyClick = { showPrivacyCard = !showPrivacyCard },
-          onSignOut = onSignOut,
+          onSignOut = handleSignOut,
         )
       },
     ) { innerPadding ->
@@ -664,13 +673,6 @@ fun HomeScreen(
             isListening = uiState.isListening,
             isBeastResearchEnabled =
               uiState.isBeastToggleEnabled || uiState.selectedModel == FreeAiModel.BEAST_MODE,
-            selectedVoiceLanguage = uiState.voiceLanguage,
-            onSelectVoiceLanguage = { option ->
-              viewModel.selectVoiceLanguage(option)
-              if (uiState.isListening) {
-                startInlineMicCapture(preferOffline = true, languageOption = option)
-              }
-            },
             onToggleBeastResearch = viewModel::toggleBeastResearch,
             onInputChanged = viewModel::onInputChanged,
             onOpenAttachments = { showAttachmentSheet = true },
@@ -945,12 +947,14 @@ private fun VesperTopBar(
                   text = model.displayName,
                   style = MaterialTheme.typography.bodyMedium,
                   color = if (active) tokens.accentSilverBlue else tokens.textPrimary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                   text = model.subtitle,
                   style = MaterialTheme.typography.bodySmall,
                   color = tokens.textSecondary,
-                  maxLines = 2,
+                  maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
               }
@@ -1800,8 +1804,6 @@ private fun FloatingInputCapsule(
   pendingAttachment: AttachmentFile?,
   isListening: Boolean,
   isBeastResearchEnabled: Boolean,
-  selectedVoiceLanguage: VoiceLanguageOption,
-  onSelectVoiceLanguage: (VoiceLanguageOption) -> Unit,
   onToggleBeastResearch: () -> Unit,
   onInputChanged: (String) -> Unit,
   onOpenAttachments: () -> Unit,
@@ -1811,7 +1813,6 @@ private fun FloatingInputCapsule(
 ) {
   val tokens = VesperTokens.colors
   var isFocused by remember { mutableStateOf(false) }
-  var voiceLangExpanded by remember { mutableStateOf(false) }
   val canSend = inputText.isNotBlank() || pendingAttachment != null
   val capsuleShape = RoundedCornerShape(28.dp)
 
@@ -1835,7 +1836,7 @@ private fun FloatingInputCapsule(
         .imePadding()
         .padding(horizontal = 16.dp, vertical = 12.dp),
   ) {
-    // Controls row: Beast Research toggle pill + Live Voice Language selector pill
+    // Controls row: Beast Research toggle pill
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1869,82 +1870,6 @@ private fun FloatingInputCapsule(
           style = MaterialTheme.typography.labelMedium,
           color = if (isBeastResearchEnabled) tokens.accentSilverBlue else tokens.textSecondary,
         )
-      }
-
-      Box {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-          modifier =
-            Modifier
-              .minimumInteractiveComponentSize()
-              .clip(CircleShape)
-              .background(tokens.elevatedSurface)
-              .hairlineBorder(CircleShape, tokens.hairlineBorder)
-              .clickable(role = Role.Button) { voiceLangExpanded = true }
-              .padding(horizontal = 12.dp, vertical = 8.dp)
-              .testTag("home_voice_language_pill"),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.Language,
-            contentDescription = stringResource(R.string.cd_select_voice_language),
-            tint = tokens.accentSilverBlue,
-            modifier = Modifier.size(14.dp),
-          )
-          Text(
-            text = selectedVoiceLanguage.displayLabel,
-            style = MaterialTheme.typography.labelMedium,
-            color = tokens.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Icon(
-            imageVector = Icons.Outlined.KeyboardArrowDown,
-            contentDescription = null,
-            tint = tokens.textMuted,
-            modifier = Modifier.size(14.dp),
-          )
-        }
-
-        DropdownMenu(
-          expanded = voiceLangExpanded,
-          onDismissRequest = { voiceLangExpanded = false },
-          offset = DpOffset(0.dp, 6.dp),
-          containerColor = tokens.elevatedSurface,
-          shape = RoundedCornerShape(16.dp),
-          modifier =
-            Modifier
-              .width(210.dp)
-              .hairlineBorder(RoundedCornerShape(16.dp), tokens.capsuleBorder),
-        ) {
-          VoiceLanguageOption.entries.forEach { option ->
-            val active = option == selectedVoiceLanguage
-            DropdownMenuItem(
-              onClick = {
-                voiceLangExpanded = false
-                onSelectVoiceLanguage(option)
-              },
-              modifier = Modifier.testTag("home_voice_lang_${option.name.lowercase()}"),
-              text = {
-                Text(
-                  text = option.displayLabel,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = if (active) tokens.accentSilverBlue else tokens.textPrimary,
-                )
-              },
-              trailingIcon = {
-                if (active) {
-                  Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = tokens.accentSilverBlue,
-                    modifier = Modifier.size(16.dp),
-                  )
-                }
-              },
-            )
-          }
-        }
       }
     }
 

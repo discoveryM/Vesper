@@ -15,6 +15,7 @@ import com.example.files.DeliverableFileType
 import com.example.hardware.LocalNotificationMessage
 import com.example.security.PhoneSecurityAuditEngine
 import com.example.security.SecurityShieldEngine
+import com.example.ui.auth.UserProfile
 import com.example.ui.home.ChatMessage
 import com.example.ui.home.ComplaintSubmitter
 import com.example.ui.home.ConversationThread
@@ -42,7 +43,7 @@ class ExampleUnitTest {
         "Gemini 3.8 Thinking",
         "Live Web Search",
         "DeepSeek R1 Reasoning",
-        "Fast Lite / Llama 3.3",
+        "Fast Lite / Llama 4",
         "Cloudflare Workers AI",
         "Beast All-in-One Research",
       ),
@@ -358,5 +359,35 @@ class ExampleUnitTest {
     val partialCf = FreeAiKeys(cloudflareAccountId = "cf_acct_only")
     assertFalse(partialCf.hasCloudflareKey)
     assertFalse(partialCf.hasAnyKey)
+  }
+
+  @Test
+  fun userProfileAccountKeySeparatesGoogleAccountsAndGuestMode() {
+    val googleWithUid =
+      UserProfile(
+        firstName = "Alex",
+        email = "Alex@Example.com",
+        isGuest = false,
+        uid = "sub_12345",
+      )
+    assertEquals("sub_12345", googleWithUid.accountKey)
+
+    val googleEmailFallback =
+      UserProfile(
+        firstName = "Alex",
+        email = "  Alex@Example.com ",
+        isGuest = false,
+        uid = "",
+      )
+    assertEquals("alex@example.com", googleEmailFallback.accountKey)
+
+    val guest =
+      UserProfile(
+        firstName = "Guest",
+        email = "ignored@example.com",
+        isGuest = true,
+        uid = "ignored_uid",
+      )
+    assertEquals("guest", guest.accountKey)
   }
 }

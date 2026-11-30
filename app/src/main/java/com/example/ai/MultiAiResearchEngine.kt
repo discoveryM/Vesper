@@ -49,37 +49,37 @@ enum class FreeAiModel(
   GEMINI_2_5_FLASH(
     pillLabel = "Gemini 3.8 Flash",
     displayName = "Gemini 3.8 Flash",
-    subtitle = "Google's fast everyday AI via Firebase AI Logic",
+    subtitle = "Fast everyday responses",
   ),
   GEMINI_2_5_PRO(
     pillLabel = "Gemini 3.8 Pro",
     displayName = "Gemini 3.8 Thinking",
-    subtitle = "Deep reasoning, analysis & coding via Gemini 3.8",
+    subtitle = "Deep reasoning & coding",
   ),
   WEB_SEARCH(
     pillLabel = "Web Search",
     displayName = "Live Web Search",
-    subtitle = "Real-time Google search grounding via Gemini API",
+    subtitle = "Real-time Google Search answers",
   ),
   DEEPSEEK_R1(
     pillLabel = "DeepSeek R1",
     displayName = "DeepSeek R1 Reasoning",
-    subtitle = "Chain-of-thought logic via Cloudflare / OpenRouter / Groq / Gemini",
+    subtitle = "Step-by-step logic & math",
   ),
   LLAMA_3_3_70B(
-    pillLabel = "Llama / Lite",
-    displayName = "Fast Lite / Llama 3.3",
-    subtitle = "Ultra-fast responses via Cloudflare / Groq / Gemini Lite",
+    pillLabel = "Llama 4 / Lite",
+    displayName = "Fast Lite / Llama 4",
+    subtitle = "Instant lightweight replies",
   ),
   CLOUDFLARE_AI(
     pillLabel = "Cloudflare AI",
     displayName = "Cloudflare Workers AI",
-    subtitle = "Llama 3.3 70B & Qwen 2.5 via Cloudflare Workers AI",
+    subtitle = "Edge AI via Cloudflare",
   ),
   BEAST_MODE(
     pillLabel = "Beast Research",
     displayName = "Beast All-in-One Research",
-    subtitle = "4-Angle Parallel Deep Research + Master Synthesis",
+    subtitle = "Multi-angle deep research",
   ),
 }
 
@@ -310,7 +310,7 @@ class MultiAiResearchEngine(
                 apiKey = keys.openRouterOrGroqKey,
                 isOpenRouter = !keys.isGroqKey,
                 modelId =
-                  if (keys.isGroqKey) "deepseek-r1-distill-llama-70b"
+                  if (keys.isGroqKey) "qwen/qwen3-32b"
                   else "deepseek/deepseek-r1:free",
                 systemInstruction =
                   "You are Vesper (Technical Reasoning Engine). Explain step-by-step technical mechanics, underlying logic or quantitative details, causal chains, and edge cases.",
@@ -488,7 +488,7 @@ class MultiAiResearchEngine(
               apiKey = keys.openRouterOrGroqKey,
               isOpenRouter = !keys.isGroqKey,
               modelId =
-                if (keys.isGroqKey) "llama-3.3-70b-versatile"
+                if (keys.isGroqKey) "meta-llama/llama-4-scout-17b-16e-instruct"
                 else "meta-llama/llama-3.3-70b-instruct:free",
               systemInstruction = systemInstruction,
               prompt = prompt,
@@ -512,7 +512,7 @@ class MultiAiResearchEngine(
               apiKey = keys.openRouterOrGroqKey,
               isOpenRouter = !keys.isGroqKey,
               modelId =
-                if (keys.isGroqKey) "deepseek-r1-distill-llama-70b"
+                if (keys.isGroqKey) "qwen/qwen3-32b"
                 else "deepseek/deepseek-r1:free",
               systemInstruction = systemInstruction,
               prompt = prompt,
@@ -658,6 +658,7 @@ class MultiAiResearchEngine(
         primaryFirebaseModel = MODEL_GEMINI_FLASH,
         systemInstruction = systemInstruction,
         prompt = question,
+        allowOtherProvidersFallback = false,
         onStreamText = onStreamText,
       )
     return ResearchResult(
@@ -683,6 +684,7 @@ class MultiAiResearchEngine(
         primaryFirebaseModel = MODEL_GEMINI_FLASH,
         systemInstruction = reasoningSystem,
         prompt = question,
+        allowOtherProvidersFallback = false,
         onStreamText = onStreamText,
       )
     return ResearchResult(
@@ -710,7 +712,7 @@ class MultiAiResearchEngine(
             apiKey = keys.openRouterOrGroqKey,
             isOpenRouter = !keys.isGroqKey,
             modelId =
-              if (keys.isGroqKey) "deepseek-r1-distill-llama-70b"
+              if (keys.isGroqKey) "qwen/qwen3-32b"
               else "deepseek/deepseek-r1:free",
             systemInstruction = systemInstruction,
             prompt = question,
@@ -778,7 +780,7 @@ class MultiAiResearchEngine(
     onStreamText: (String) -> Unit,
   ): ResearchResult {
     if (keys.hasOpenRouterOrGroqKey) {
-      onLiveStatus("Running Llama 3.3 70B…")
+      onLiveStatus("Running Llama 4…")
       val direct =
         try {
           callOpenAiCompatible(
@@ -788,7 +790,7 @@ class MultiAiResearchEngine(
             apiKey = keys.openRouterOrGroqKey,
             isOpenRouter = !keys.isGroqKey,
             modelId =
-              if (keys.isGroqKey) "llama-3.3-70b-versatile"
+              if (keys.isGroqKey) "meta-llama/llama-4-scout-17b-16e-instruct"
               else "meta-llama/llama-3.3-70b-instruct:free",
             systemInstruction = systemInstruction,
             prompt = question,
@@ -804,7 +806,7 @@ class MultiAiResearchEngine(
           text = direct,
           isBeastReport = false,
           attributionTags =
-            listOf(if (keys.isGroqKey) "LLAMA 3.3 70B • GROQ" else "LLAMA 3.3 70B"),
+            listOf(if (keys.isGroqKey) "LLAMA 4 SCOUT • GROQ" else "LLAMA • OPENROUTER"),
         )
       }
     }
@@ -925,6 +927,7 @@ class MultiAiResearchEngine(
     systemInstruction: String,
     prompt: String,
     useGoogleSearchIfKey: Boolean = false,
+    allowOtherProvidersFallback: Boolean = true,
     onStreamText: (String) -> Unit = {},
   ): String {
     if (isFirebaseAvailable()) {
@@ -941,15 +944,27 @@ class MultiAiResearchEngine(
         if (firebaseErr.isTimeoutError() && !keys.hasAnyKey) {
           throw firebaseErr
         }
-        tryOptionalUserKeys(keys, systemInstruction, prompt, useGoogleSearchIfKey, onStreamText)
-          .getOrNull()
-          ?: throw firebaseErr
+        tryOptionalUserKeys(
+          keys = keys,
+          systemInstruction = systemInstruction,
+          prompt = prompt,
+          useGoogleSearchIfKey = useGoogleSearchIfKey,
+          allowOtherProvidersFallback = allowOtherProvidersFallback,
+          onStreamText = onStreamText,
+        ).getOrNull() ?: throw firebaseErr
       }
     }
 
     // FirebaseApp is not initialized (e.g. APK built on GitHub without app/google-services.json).
     val userKeyAttempt =
-      tryOptionalUserKeys(keys, systemInstruction, prompt, useGoogleSearchIfKey, onStreamText)
+      tryOptionalUserKeys(
+        keys = keys,
+        systemInstruction = systemInstruction,
+        prompt = prompt,
+        useGoogleSearchIfKey = useGoogleSearchIfKey,
+        allowOtherProvidersFallback = allowOtherProvidersFallback,
+        onStreamText = onStreamText,
+      )
     userKeyAttempt.getOrNull()?.let { return it }
 
     userKeyAttempt.exceptionOrNull()?.let { realProviderError ->
@@ -957,8 +972,13 @@ class MultiAiResearchEngine(
     }
 
     throw MissingAiConfigException(
-      "Cloud AI config is not bundled in this GitHub APK build.\n\n" +
-        "Add GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, or CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN to your GitHub Repository Secrets and rebuild the APK.",
+      if (!allowOtherProvidersFallback) {
+        "Gemini API key is not bundled in this GitHub APK build.\n\n" +
+          "Add GEMINI_API_KEY to your GitHub Repository Secrets, or select Llama 4 / DeepSeek R1 / Cloudflare Workers AI."
+      } else {
+        "Cloud AI config is not bundled in this GitHub APK build.\n\n" +
+          "Add GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, or CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN to your GitHub Repository Secrets and rebuild the APK."
+      },
     )
   }
 
@@ -967,6 +987,7 @@ class MultiAiResearchEngine(
     systemInstruction: String,
     prompt: String,
     useGoogleSearchIfKey: Boolean,
+    allowOtherProvidersFallback: Boolean = true,
     onStreamText: (String) -> Unit = {},
   ): Result<String?> {
     var lastError: Throwable? = null
@@ -996,10 +1017,14 @@ class MultiAiResearchEngine(
       }
     }
 
+    if (!allowOtherProvidersFallback) {
+      return if (lastError != null) Result.failure(lastError) else Result.success(null)
+    }
+
     if (keys.hasOpenRouterOrGroqKey) {
       val modelsToTry =
         if (keys.isGroqKey) {
-          listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+          listOf("meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3-32b")
         } else {
           listOf("meta-llama/llama-3.3-70b-instruct:free", "openrouter/free")
         }
