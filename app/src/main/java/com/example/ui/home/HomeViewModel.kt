@@ -25,6 +25,7 @@ import com.example.data.AppVaultStore
 import com.example.data.ChatHistoryStore
 import com.example.data.FreeAiKeys
 import com.example.data.FreeAiKeysStore
+import com.example.data.HydrogenQuotaStore
 import com.example.data.HyperModePrefs
 import com.example.data.HyperModeStore
 import com.example.data.KnowledgeVaultPrefs
@@ -145,7 +146,7 @@ data class ConversationThread(
 
 @Immutable
 data class HomeUiState(
-  val selectedModel: FreeAiModel = FreeAiModel.GEMINI_2_5_FLASH,
+  val selectedModel: FreeAiModel = FreeAiModel.GEMINI_3_5_LITE,
   val isBeastToggleEnabled: Boolean = false,
   val beastProgress: BeastStepProgress? = null,
   val activeThreadId: String? = null,
@@ -185,6 +186,9 @@ data class HomeUiState(
   val showClipboardConsentPrompt: Boolean = false,
   val clipboardSuggestion: SmartClipboardSuggestion? = null,
   val deviceHealth: DeviceHealthSnapshot = DeviceHealthSnapshot(100, false, "Online", "Active", true, "0 GB", "64 GB", 0f),
+  val rateLimitedModels: Set<FreeAiModel> = emptySet(),
+  val isFasterHydrogenMode: Boolean = false,
+  val hydrogenRemainingRequests: Int = 20,
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -199,7 +203,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   private val tasksNotesStore = TasksNotesStore(appContext)
   private val passwordVault = LocalPasswordVault(appContext)
   private val resolver = SmartAppResolver(appContext, appVaultStore)
-  private val researchEngine = MultiAiResearchEngine(keysStore)
+  private val hydrogenQuotaStore = HydrogenQuotaStore(appContext)
+  private val researchEngine = MultiAiResearchEngine(keysStore, hydrogenQuotaStore)
   private val callerIdEngine = CallerIdResearchEngine(researchEngine)
   private val securityShieldEngine = SecurityShieldEngine(keysStore, researchEngine)
   private val ttsManager = VesperTtsManager(appContext)
@@ -208,6 +213,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   private val _uiState =
     MutableStateFlow(
       HomeUiState(
+        selectedModel = FreeAiModel.GEMINI_3_5_LITE,
         threads = emptyList(),
         freeAiKeys = keysStore.getKeys(),
         vaultCredentials = passwordVault.credentialsFlow.value,
@@ -219,6 +225,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
           !SmartClipboardClassifier.hasUserConsent(appContext) &&
             !SmartClipboardClassifier.isConsentPromptDismissed(appContext),
         deviceHealth = DeviceHealthDiagnostics.captureSnapshot(appContext),
+        rateLimitedModels = researchEngine.rateLimitedModels.value,
+        isFasterHydrogenMode = hydrogenQuotaStore.isFasterMode(),
+        hydrogenRemainingRequests = hydrogenQuotaStore.getRemainingRequests(),
       ),
     )
   val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -235,6 +244,21 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   private var hasLoadedAccountThreads = false
 
   init {
+    viewModelScope.launch {
+      researchEngine.rateLimitedModels.collect { rateLimited ->
+        _uiState.update { it.copy(rateLimitedModels = rateLimited) }
+      }
+    }
+    viewModelScope.launch {
+      hydrogenQuotaStore.remainingFlow.collect { rem ->
+        _uiState.update { it.copy(hydrogenRemainingRequests = rem) }
+      }
+    }
+    viewModelScope.launch {
+      hydrogenQuotaStore.isFasterModeFlow.collect { faster ->
+        _uiState.update { it.copy(isFasterHydrogenMode = faster) }
+      }
+    }
     viewModelScope.launch {
       appVaultStore.disabledPackagesFlow.collect { disabled ->
         _uiState.update { it.copy(disabledPackages = disabled) }
@@ -335,6 +359,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun selectModel(model: FreeAiModel) {
+    if (_uiState.value.rateLimitedModels.contains(model)) {
+      Log.d("HomeViewModel", "Model ${model.displayName} is currently rate-limited.")
+      return
+    }
     _uiState.update {
       it.copy(
         selectedModel = model,
@@ -343,12 +371,18 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun toggleFasterHydrogenMode(enabled: Boolean? = null) {
+    val next = enabled ?: !_uiState.value.isFasterHydrogenMode
+    hydrogenQuotaStore.setFasterMode(next)
+    _uiState.update { it.copy(isFasterHydrogenMode = next) }
+  }
+
   fun toggleBeastResearch() {
     _uiState.update { state ->
       val nextEnabled = !state.isBeastToggleEnabled
       val nextModel =
         if (!nextEnabled && state.selectedModel == FreeAiModel.BEAST_MODE) {
-          FreeAiModel.GEMINI_2_5_FLASH
+          FreeAiModel.GEMINI_3_5_LITE
         } else {
           state.selectedModel
         }
@@ -1001,7 +1035,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
               } else {
                 { partialText ->
                   val now = System.currentTimeMillis()
-                  if (now - lastStreamEmitMs >= 60L || partialText.length <= 24) {
+                  if (lastStreamEmitMs == 0L || now - lastStreamEmitMs >= 45L) {
                     lastStreamEmitMs = now
                     updateStreamingAssistantMessage(
                       threadId = threadId,
@@ -1020,43 +1054,38 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                   }
                 }
               }
+            val targetModel =
+              if (useBeastMode) FreeAiModel.BEAST_MODE else _uiState.value.selectedModel
+            if (useBeastMode) {
+              _uiState.update {
+                it.copy(
+                  beastProgress = BeastStepProgress(),
+                  isAssemblingResponse = false,
+                )
+              }
+            }
             val researchResult =
               try {
-                if (useBeastMode) {
-                  _uiState.update {
-                    it.copy(
-                      beastProgress = BeastStepProgress(),
-                      isAssemblingResponse = false,
-                    )
-                  }
-                  researchEngine.askBeastFourAngle(
-                    plainTextQuestion = effectiveQuestion,
-                    onProgress = { progress ->
-                      _uiState.update {
-                        it.copy(
-                          beastProgress = progress,
-                          isAssemblingResponse = progress.isSynthesizing,
-                        )
-                      }
-                    },
-                    personalContext = combinedPersonalContext,
-                    isVoiceMode = isVoiceTurn,
-                    voiceLanguageHint = voiceLangHint,
-                    onStreamText = onStreamChunk,
-                  )
-                } else {
-                  researchEngine.ask(
-                    plainTextQuestion = effectiveQuestion,
-                    model = _uiState.value.selectedModel,
-                    onLiveStatus = { status ->
-                      _uiState.update { it.copy(liveSynthesisStatus = status) }
-                    },
-                    personalContext = combinedPersonalContext,
-                    isVoiceMode = isVoiceTurn,
-                    voiceLanguageHint = voiceLangHint,
-                    onStreamText = onStreamChunk,
-                  )
-                }
+                researchEngine.ask(
+                  plainTextQuestion = effectiveQuestion,
+                  model = targetModel,
+                  onLiveStatus = { status ->
+                    _uiState.update { it.copy(liveSynthesisStatus = status) }
+                  },
+                  onBeastProgress = { progress ->
+                    _uiState.update {
+                      it.copy(
+                        beastProgress = progress,
+                        isAssemblingResponse = progress.isSynthesizing,
+                      )
+                    }
+                  },
+                  personalContext = combinedPersonalContext,
+                  isVoiceMode = isVoiceTurn,
+                  voiceLanguageHint = voiceLangHint,
+                  onStreamText = onStreamChunk,
+                  isFasterHydrogenMode = _uiState.value.isFasterHydrogenMode,
+                )
               } catch (e: MissingAiConfigException) {
                 Log.w("HomeViewModel", "Missing AI key or Firebase config", e)
                 appendAssistantMessage(
@@ -1105,6 +1134,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 return@launch
               }
+
+            if (researchResult.resolvedModel != null && researchResult.resolvedModel != _uiState.value.selectedModel) {
+              _uiState.update { it.copy(selectedModel = researchResult.resolvedModel) }
+            }
 
             val rawResponseText =
               if (isApkScam && !researchResult.text.contains("SMS", ignoreCase = true)) {
@@ -2090,6 +2123,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
           state.messages + finalMessage
         }
       val existing = state.threads.find { it.id == threadId }
+      val isNewThread = existing == null
       val updatedThread =
         ConversationThread(
           id = threadId,
@@ -2116,6 +2150,25 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     if (acctKey != null && changed != null && allThreads != null) {
       viewModelScope.launch {
         chatHistoryStore.saveThread(acctKey, allThreads, changed)
+      }
+    }
+    if (_uiState.value.threads.find { it.id == threadId }?.title == titleSeed.take(36) && _uiState.value.isOnline) {
+      viewModelScope.launch {
+        val aiTitle = researchEngine.generateChatTitle(titleSeed)
+        if (!aiTitle.isNullOrBlank()) {
+          _uiState.update { st ->
+            val updated = st.threads.map { t ->
+              if (t.id == threadId) t.copy(title = aiTitle) else t
+            }
+            st.copy(threads = updated)
+          }
+          if (acctKey != null) {
+            val updated = _uiState.value.threads.find { it.id == threadId }
+            if (updated != null) {
+              chatHistoryStore.saveThread(acctKey, _uiState.value.threads, updated)
+            }
+          }
+        }
       }
     }
   }

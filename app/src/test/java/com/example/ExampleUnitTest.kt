@@ -45,7 +45,7 @@ class ExampleUnitTest {
         "DeepSeek R1 Reasoning",
         "Fast Lite / Llama 4",
         "Cloudflare Workers AI",
-        "Beast All-in-One Research",
+        "Advanced Deep Research",
       ),
       FreeAiModel.entries.map { it.displayName },
     )

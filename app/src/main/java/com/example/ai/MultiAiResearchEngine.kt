@@ -32,18 +32,27 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.example.data.HydrogenQuotaStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "MultiAiResearchEngine"
+private const val MODEL_GEMINI_HYDROGEN = "gemini-4-hydrogen"
+private const val MODEL_GEMINI_3_8_FLASH = "gemini-3.8-flash"
+private const val MODEL_GEMINI_3_5_LITE = "gemini-3.5-flash-lite"
+private const val MODEL_GEMINI_3_1_LITE = "gemini-3.1-flash-lite"
 private const val MODEL_GEMINI_FLASH = "gemini-3.8-flash"
 private const val MODEL_GEMINI_LITE = "gemini-3.5-flash-lite"
 private const val MODEL_GEMINI_IMAGE = "gemini-nano-banana-2.1"
-private const val AI_TIMEOUT_MS = 25_000L
-private const val FIREBASE_TIMEOUT_MS = 12_000L
-private const val BEAST_WORKER_TIMEOUT_MS = 12_000L
-private const val IMAGE_TIMEOUT_MS = 35_000L
+private const val AI_TIMEOUT_MS = 60_000L
+private const val FIREBASE_TIMEOUT_MS = 60_000L
+private const val BEAST_WORKER_TIMEOUT_MS = 60_000L
+private const val IMAGE_TIMEOUT_MS = 60_000L
 
 class MissingAiConfigException(message: String) : IOException(message)
 
@@ -55,7 +64,18 @@ private fun Throwable.isTimeoutError(): Boolean =
     this is java.net.SocketTimeoutException ||
     this is java.io.InterruptedIOException
 
+private fun Throwable.isRateLimitOrQuotaError(): Boolean {
+  val msg = message.orEmpty().lowercase()
+  return msg.contains("429") ||
+    msg.contains("quota") ||
+    msg.contains("resource_exhausted") ||
+    msg.contains("rate limit") ||
+    msg.contains("exhausted") ||
+    msg.contains("exceeded")
+}
+
 private fun Throwable.isFatalAuthOrConfigError(): Boolean {
+  if (isRateLimitOrQuotaError()) return false
   val msg = message.orEmpty().lowercase()
   return msg.contains("http 400") ||
     msg.contains("http 401") ||
@@ -70,16 +90,25 @@ enum class FreeAiModel(
   val pillLabel: String,
   val displayName: String,
   val subtitle: String,
+  val geminiModelId: String? = null,
 ) {
-  GEMINI_2_5_FLASH(
+  GEMINI_3_8_FLASH(
     pillLabel = "Gemini 3.8 Flash",
     displayName = "Gemini 3.8 Flash",
     subtitle = "Fast everyday responses",
+    geminiModelId = "gemini-3.8-flash",
   ),
-  GEMINI_2_5_PRO(
-    pillLabel = "Gemini 3.8 Pro",
-    displayName = "Gemini 3.8 Thinking",
-    subtitle = "Deep reasoning & coding",
+  GEMINI_3_5_LITE(
+    pillLabel = "Gemini 3.5 Flash-Lite",
+    displayName = "Gemini 3.5 Flash-Lite",
+    subtitle = "Lightweight everyday replies",
+    geminiModelId = "gemini-3.5-flash-lite",
+  ),
+  GEMINI_3_1_LITE(
+    pillLabel = "Gemini 3.1 Flash-Lite",
+    displayName = "Gemini 3.1 Flash-Lite",
+    subtitle = "Instant backup response",
+    geminiModelId = "gemini-3.1-flash-lite",
   ),
   WEB_SEARCH(
     pillLabel = "Web Search",
@@ -102,9 +131,9 @@ enum class FreeAiModel(
     subtitle = "Edge AI via Cloudflare",
   ),
   BEAST_MODE(
-    pillLabel = "Beast Research",
-    displayName = "Beast All-in-One Research",
-    subtitle = "Multi-angle deep research",
+    pillLabel = "Deep Research",
+    displayName = "Advanced Deep Research",
+    subtitle = "Gemini 4 Hydrogen with Search grounding",
   ),
 }
 
@@ -142,6 +171,7 @@ data class ResearchResult(
   val attributionTags: List<String>,
   val rawPerspectives: BeastPerspectives? = null,
   val citations: List<SearchCitation> = emptyList(),
+  val resolvedModel: FreeAiModel? = null,
 )
 
 @Immutable
@@ -152,21 +182,39 @@ data class VisualExplanationResult(
 )
 
 /**
- * Multi-Provider AI Router & 4-Angle Beast Deep Research Engine.
- * Uses Firebase AI Logic (Gemini 3.8 Flash & 3.5 Flash-Lite) with zero API key when Firebase is
- * configured in the APK, and seamlessly supports free-tier build-time API keys (Gemini /
- * OpenRouter / Groq / Cloudflare) when google-services.json is absent or preferred.
- * Strict Privacy Firewall: sends ONLY plain-text questions (never local URIs, apps, or passwords).
+ * Multi-Provider AI Router & Deep Research Engine with Gemini 4 Hydrogen integration.
+ * Automatically fails over across Gemini models and backup providers when rate limits are hit.
  */
 class MultiAiResearchEngine(
   private val keysStore: FreeAiKeysStore,
+  private val hydrogenQuotaStore: HydrogenQuotaStore? = null,
 ) {
+  private val _rateLimitedModels = MutableStateFlow<Set<FreeAiModel>>(emptySet())
+  val rateLimitedModels: StateFlow<Set<FreeAiModel>> = _rateLimitedModels.asStateFlow()
+
+  fun markModelRateLimited(model: FreeAiModel) {
+    _rateLimitedModels.update { it + model }
+    Log.w(TAG, "Temporarily disabled rate-limited model: ${model.displayName}")
+  }
+
+  fun isModelRateLimited(model: FreeAiModel): Boolean = _rateLimitedModels.value.contains(model)
+
+  fun resetRateLimits() {
+    _rateLimitedModels.value = emptySet()
+  }
+
   private val client: OkHttpClient =
     OkHttpClient.Builder()
       .connectTimeout(8, TimeUnit.SECONDS)
       .readTimeout(20, TimeUnit.SECONDS)
       .writeTimeout(10, TimeUnit.SECONDS)
       .callTimeout(25, TimeUnit.SECONDS)
+      .build()
+
+  private val streamingClient: OkHttpClient =
+    client.newBuilder()
+      .readTimeout(20, TimeUnit.SECONDS)
+      .callTimeout(0, TimeUnit.SECONDS)
       .build()
 
   private val defaultFlashModel by lazy {
@@ -204,6 +252,7 @@ class MultiAiResearchEngine(
     isVoiceMode: Boolean = false,
     voiceLanguageHint: String? = null,
     onStreamText: (String) -> Unit = {},
+    isFasterHydrogenMode: Boolean = false,
   ): ResearchResult {
     val sanitizedQuestion = sanitizePlainTextQuestion(plainTextQuestion)
     val keys = keysStore.getKeys()
@@ -215,11 +264,17 @@ class MultiAiResearchEngine(
       )
 
     return when (model) {
-      FreeAiModel.GEMINI_2_5_FLASH ->
-        queryGeminiFlash(keys, sanitizedQuestion, effectiveSystem, onLiveStatus, onStreamText)
-
-      FreeAiModel.GEMINI_2_5_PRO ->
-        queryGeminiThinking(keys, sanitizedQuestion, effectiveSystem, onLiveStatus, onStreamText)
+      FreeAiModel.GEMINI_3_8_FLASH,
+      FreeAiModel.GEMINI_3_5_LITE,
+      FreeAiModel.GEMINI_3_1_LITE ->
+        askGeminiWithFailover(
+          selectedModel = model,
+          keys = keys,
+          question = sanitizedQuestion,
+          systemInstruction = effectiveSystem,
+          onLiveStatus = onLiveStatus,
+          onStreamText = onStreamText,
+        )
 
       FreeAiModel.WEB_SEARCH ->
         queryWebSearch(keys, sanitizedQuestion, effectiveSystem, onLiveStatus, onStreamText)
@@ -234,9 +289,11 @@ class MultiAiResearchEngine(
         queryCloudflareWorkersAi(keys, sanitizedQuestion, effectiveSystem, onLiveStatus, onStreamText)
 
       FreeAiModel.BEAST_MODE ->
-        askBeastFourAngle(
+        askDeepResearch(
           plainTextQuestion = sanitizedQuestion,
-          onProgress = onBeastProgress,
+          isFasterHydrogenMode = isFasterHydrogenMode,
+          onLiveStatus = onLiveStatus,
+          onBeastProgress = onBeastProgress,
           personalContext = personalContext,
           isVoiceMode = isVoiceMode,
           voiceLanguageHint = voiceLanguageHint,
@@ -507,6 +564,393 @@ class MultiAiResearchEngine(
     )
   }
 
+  suspend fun askDeepResearch(
+    plainTextQuestion: String,
+    isFasterHydrogenMode: Boolean,
+    onLiveStatus: (String) -> Unit,
+    onBeastProgress: (BeastStepProgress) -> Unit = {},
+    personalContext: String = "",
+    isVoiceMode: Boolean = false,
+    voiceLanguageHint: String? = null,
+    onStreamText: (String) -> Unit = {},
+  ): ResearchResult {
+    val question = sanitizePlainTextQuestion(plainTextQuestion)
+    val keys = keysStore.getKeys()
+    val apiKey =
+      when {
+        keys.hasGeminiKey -> keys.geminiKey.trim()
+        isFirebaseAvailable() ->
+          runCatching { FirebaseApp.getInstance().options.apiKey }.getOrNull().orEmpty()
+        else -> ""
+      }
+
+    val deepSystemPrompt =
+      buildString {
+        appendLine("You are Vesper, an expert research intelligence system in Deep Research Mode.")
+        appendLine("Provide an exhaustive, high-depth analysis synthesizing real-time facts with comprehensive multi-step reasoning.")
+        appendLine("Structure your report cleanly:")
+        appendLine("1. Executive Summary")
+        appendLine("2. Deep Dive Analysis & Findings")
+        appendLine("3. Technical Breakdown & Evidence")
+        appendLine("4. Limitations, Caveats & Strategic Next Steps")
+        appendLine("Avoid unnecessary pleasantries. Never hallucinate sources. Rely on grounded Google Search for live external facts.")
+        if (personalContext.isNotBlank()) {
+          appendLine("\nUser Personal Intelligence Context (use naturally if relevant):")
+          appendLine(personalContext.take(1800))
+        }
+      }
+
+    val remaining = hydrogenQuotaStore?.getRemainingRequests() ?: HydrogenQuotaStore.DAILY_CAP
+    var lastError: Throwable? = null
+
+    // 1. Try gemini-4-hydrogen if remaining quota > 0 and apiKey is present
+    if (remaining > 0 && apiKey.isNotBlank()) {
+      val speedLabel = if (isFasterHydrogenMode) "Faster Mode (thinking: low)" else "Deep Reasoning (thinking: high)"
+      onLiveStatus("Deep Researching with Gemini 4 Hydrogen ($speedLabel)…")
+      try {
+        val result =
+          executeGeminiHydrogenRequest(
+            apiKey = apiKey,
+            systemInstruction = deepSystemPrompt,
+            prompt = question,
+            isFasterMode = isFasterHydrogenMode,
+            onStreamText = onStreamText,
+          )
+        if (result.text.isNotBlank()) {
+          hydrogenQuotaStore?.recordRequestCompleted()
+          return ResearchResult(
+            text = result.text,
+            isBeastReport = true,
+            attributionTags =
+              listOf(
+                "GEMINI 4 HYDROGEN",
+                "DEEP RESEARCH",
+                if (isFasterHydrogenMode) "SPEED MODE" else "DEEP REASONING",
+                "GOOGLE SEARCH GROUNDED",
+              ),
+            citations = result.citations,
+            resolvedModel = FreeAiModel.BEAST_MODE,
+          )
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        lastError = e
+        Log.w(TAG, "Gemini 4 Hydrogen call failed: ${e.message}", e)
+        if (e.isRateLimitOrQuotaError()) {
+          hydrogenQuotaStore?.recordQuotaExceeded()
+          Log.w(TAG, "Gemini 4 Hydrogen quota exhausted (429). Locked to 0/20.")
+        }
+      }
+    } else if (remaining <= 0) {
+      Log.i(TAG, "Gemini 4 Hydrogen daily quota is 0/20. Automatically failing over Deep Research...")
+    }
+
+    // 2. Fallback Step A: Failover to gemini-3.8-flash with Google Search Grounding
+    if (apiKey.isNotBlank() && !isModelRateLimited(FreeAiModel.GEMINI_3_8_FLASH)) {
+      onLiveStatus("Failing over Deep Research to Gemini 3.8 Flash (Search Grounded)…")
+      try {
+        val result =
+          callGeminiUserKeyApiWithGrounding(
+            apiKey = apiKey,
+            modelId = MODEL_GEMINI_3_8_FLASH,
+            systemInstruction = deepSystemPrompt,
+            prompt = question,
+            useGoogleSearch = true,
+            disableThinking = false,
+            onStreamText = onStreamText,
+          )
+        if (result.text.isNotBlank()) {
+          return ResearchResult(
+            text = result.text,
+            isBeastReport = true,
+            attributionTags = listOf("GEMINI 3.8 FLASH", "DEEP RESEARCH FALLBACK", "GOOGLE SEARCH GROUNDED"),
+            citations = result.citations,
+            resolvedModel = FreeAiModel.GEMINI_3_8_FLASH,
+          )
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        lastError = e
+        if (e.isRateLimitOrQuotaError()) {
+          markModelRateLimited(FreeAiModel.GEMINI_3_8_FLASH)
+        }
+        Log.w(TAG, "Deep research fallback to Gemini 3.8 Flash failed: ${e.message}", e)
+      }
+    }
+
+    // 3. Fallback Step B: Failover to gemini-3.5-flash-lite with Google Search Grounding
+    if (apiKey.isNotBlank() && !isModelRateLimited(FreeAiModel.GEMINI_3_5_LITE)) {
+      onLiveStatus("Failing over Deep Research to Gemini 3.5 Flash-Lite (Search Grounded)…")
+      try {
+        val result =
+          callGeminiUserKeyApiWithGrounding(
+            apiKey = apiKey,
+            modelId = MODEL_GEMINI_3_5_LITE,
+            systemInstruction = deepSystemPrompt,
+            prompt = question,
+            useGoogleSearch = true,
+            disableThinking = true,
+            onStreamText = onStreamText,
+          )
+        if (result.text.isNotBlank()) {
+          return ResearchResult(
+            text = result.text,
+            isBeastReport = true,
+            attributionTags = listOf("GEMINI 3.5 FLASH-LITE", "DEEP RESEARCH FALLBACK", "GOOGLE SEARCH GROUNDED"),
+            citations = result.citations,
+            resolvedModel = FreeAiModel.GEMINI_3_5_LITE,
+          )
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        lastError = e
+        if (e.isRateLimitOrQuotaError()) {
+          markModelRateLimited(FreeAiModel.GEMINI_3_5_LITE)
+        }
+        Log.w(TAG, "Deep research fallback to Gemini 3.5 Flash-Lite failed: ${e.message}", e)
+      }
+    }
+
+    // 4. Fallback Step C: Multi-angle Beast fallback or backup providers (Groq/OpenRouter/Cloudflare)
+    if (keys.hasAnyKey || isFirebaseAvailable()) {
+      onLiveStatus("Running multi-angle Deep Research fallback…")
+      try {
+        return askBeastFourAngle(
+          plainTextQuestion = question,
+          onProgress = onBeastProgress,
+          personalContext = personalContext,
+          isVoiceMode = isVoiceMode,
+          voiceLanguageHint = voiceLanguageHint,
+          onStreamText = onStreamText,
+        )
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        lastError = e
+        Log.e(TAG, "Beast four-angle fallback failed", e)
+      }
+    }
+
+    throw lastError ?: IOException("Deep Research failed on all available providers.")
+  }
+
+  private fun executeGeminiHydrogenRequest(
+    apiKey: String,
+    systemInstruction: String,
+    prompt: String,
+    isFasterMode: Boolean,
+    onStreamText: (String) -> Unit,
+    onStreamCitations: (List<SearchCitation>) -> Unit = {},
+  ): GeminiApiResult {
+    fun buildPayload(includeThinkingLevel: Boolean, includeThinkingBudget: Boolean): JSONObject {
+      return JSONObject().apply {
+        if (systemInstruction.isNotBlank()) {
+          put(
+            "systemInstruction",
+            JSONObject().put(
+              "parts",
+              JSONArray().put(JSONObject().put("text", systemInstruction)),
+            ),
+          )
+        }
+        put(
+          "contents",
+          JSONArray().put(
+            JSONObject().put(
+              "parts",
+              JSONArray().put(JSONObject().put("text", prompt)),
+            ),
+          ),
+        )
+        if (includeThinkingLevel || includeThinkingBudget) {
+          val thinkingObj = JSONObject().apply {
+            if (includeThinkingLevel) {
+              put("thinkingLevel", if (isFasterMode) "low" else "high")
+            }
+            if (includeThinkingBudget) {
+              put("thinkingBudget", if (isFasterMode) 1024 else 8192)
+            }
+          }
+          put("generationConfig", JSONObject().put("thinkingConfig", thinkingObj))
+        }
+        put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
+      }
+    }
+
+    val url =
+      "https://generativelanguage.googleapis.com/v1beta/models/$MODEL_GEMINI_HYDROGEN:streamGenerateContent?alt=sse&key=$apiKey"
+
+    fun sendRequest(payload: JSONObject): GeminiApiResult {
+      val request =
+        Request.Builder()
+          .url(url)
+          .header("Accept", "text/event-stream")
+          .header("Accept-Encoding", "identity")
+          .header("Cache-Control", "no-cache")
+          .header("Content-Type", "application/json")
+          .post(payload.toString().toRequestBody("application/json".toMediaType()))
+          .build()
+
+      streamingClient.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) {
+          val raw = response.body?.string().orEmpty()
+          throw IOException("Gemini HTTP ${response.code}: ${extractErrorMessage(raw)}")
+        }
+        val contentType = response.header("Content-Type").orEmpty().lowercase()
+        if (contentType.contains("application/json") && !contentType.contains("text/event-stream")) {
+          val rawBody = response.body?.string().orEmpty()
+          return GeminiSseStreamParser.parseNonSseJsonResponse(
+            rawBody = rawBody,
+            onChunkText = onStreamText,
+            onCitations = onStreamCitations,
+          )
+        }
+        val source = response.body?.source() ?: throw IOException("Empty Gemini stream")
+        return GeminiSseStreamParser.parseBufferedSource(
+          source = source,
+          onChunkText = onStreamText,
+          onCitations = onStreamCitations,
+        )
+      }
+    }
+
+    return try {
+      sendRequest(buildPayload(includeThinkingLevel = true, includeThinkingBudget = true))
+    } catch (e: IOException) {
+      val msg = e.message.orEmpty().lowercase()
+      if (msg.contains("http 400") && (msg.contains("thinking") || msg.contains("generationconfig"))) {
+        try {
+          sendRequest(buildPayload(includeThinkingLevel = true, includeThinkingBudget = false))
+        } catch (e2: IOException) {
+          sendRequest(buildPayload(includeThinkingLevel = false, includeThinkingBudget = false))
+        }
+      } else {
+        throw e
+      }
+    }
+  }
+
+  suspend fun queryBackgroundAi(
+    prompt: String,
+    systemInstruction: String = "",
+  ): String {
+    val cleanPrompt = sanitizePlainTextQuestion(prompt)
+    val keys = keysStore.getKeys()
+    val apiKey =
+      when {
+        keys.hasGeminiKey -> keys.geminiKey.trim()
+        isFirebaseAvailable() ->
+          runCatching { FirebaseApp.getInstance().options.apiKey }.getOrNull().orEmpty()
+        else -> ""
+      }
+
+    // Priority for background tasks: Strictly gemini-3.5-flash-lite -> gemini-3.1-flash-lite -> backup
+    // NEVER gemini-3.8-flash and NEVER gemini-4-hydrogen!
+    val backgroundModels = listOf(MODEL_GEMINI_3_5_LITE, MODEL_GEMINI_3_1_LITE)
+    var lastError: Throwable? = null
+
+    if (apiKey.isNotBlank()) {
+      for (modelId in backgroundModels) {
+        try {
+          val result =
+            callGeminiUserKeyApi(
+              apiKey = apiKey,
+              modelId = modelId,
+              systemInstruction = systemInstruction,
+              prompt = cleanPrompt,
+              useGoogleSearch = false,
+              disableThinking = true,
+            )
+          if (result.isNotBlank()) return result
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          lastError = e
+          Log.w(TAG, "Background call failed for $modelId: ${e.message}")
+          if (e.isTimeoutError() || e.isFatalAuthOrConfigError()) break
+        }
+      }
+    }
+
+    if (isFirebaseAvailable()) {
+      try {
+        return callFirebaseAi(
+          modelId = MODEL_GEMINI_3_5_LITE,
+          systemInstruction = systemInstruction,
+          prompt = cleanPrompt,
+          timeoutMs = 30_000L,
+        )
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        lastError = e
+        Log.w(TAG, "Background Firebase call failed: ${e.message}")
+      }
+    }
+
+    if (keys.hasOpenRouterOrGroqKey) {
+      try {
+        val out =
+          callOpenAiCompatible(
+            endpoint =
+              if (keys.isGroqKey) "https://api.groq.com/openai/v1/chat/completions"
+              else "https://openrouter.ai/api/v1/chat/completions",
+            apiKey = keys.openRouterOrGroqKey,
+            isOpenRouter = !keys.isGroqKey,
+            modelId =
+              if (keys.isGroqKey) "meta-llama/llama-4-scout-17b-16e-instruct"
+              else "meta-llama/llama-3.3-70b-instruct:free",
+            systemInstruction = systemInstruction,
+            prompt = cleanPrompt,
+          )
+        if (out.isNotBlank()) return out
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        lastError = e
+      }
+    }
+
+    if (keys.hasCloudflareKey) {
+      try {
+        val out =
+          callCloudflareWorkersAi(
+            accountId = keys.cloudflareAccountId,
+            apiToken = keys.cloudflareApiToken,
+            modelId = "@cf/meta/llama-3.1-8b-instruct-fast",
+            systemInstruction = systemInstruction,
+            prompt = cleanPrompt,
+          )
+        if (out.isNotBlank()) return out
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        lastError = e
+      }
+    }
+
+    throw lastError ?: IOException("Background AI request failed on all available models.")
+  }
+
+  suspend fun generateChatTitle(firstMessage: String): String? {
+    val clean = sanitizePlainTextQuestion(firstMessage)
+    if (clean.isBlank()) return null
+    val systemPrompt =
+      "You generate very short, clean conversation titles. Output ONLY 2 to 5 words summarizing the user's inquiry. No punctuation, no quotes, no markdown, no emojis."
+    return try {
+      val title = queryBackgroundAi(clean.take(200), systemPrompt).trim().replace("\"", "").replace("\n", " ")
+      if (title.isNotBlank()) title.take(36) else null
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Chat title generation failed: ${e.message}")
+      null
+    }
+  }
+
   internal suspend fun queryCallerIdSource(
     sourceIndex: Int,
     systemInstruction: String,
@@ -517,7 +961,7 @@ class MultiAiResearchEngine(
       0 ->
         queryBestAvailableAi(keys, MODEL_GEMINI_FLASH, systemInstruction, prompt, useGoogleSearchIfKey = true)
 
-      1 -> queryBestAvailableAi(keys, MODEL_GEMINI_FLASH, systemInstruction, prompt)
+      1 -> queryBackgroundAi(prompt, systemInstruction)
 
       2 ->
         if (keys.hasOpenRouterOrGroqKey) {
@@ -537,10 +981,10 @@ class MultiAiResearchEngine(
           } catch (e: CancellationException) {
             throw e
           } catch (_: Exception) {
-            queryBestAvailableAi(keys, MODEL_GEMINI_LITE, systemInstruction, prompt)
+            queryBackgroundAi(prompt, systemInstruction)
           }
         } else {
-          queryBestAvailableAi(keys, MODEL_GEMINI_LITE, systemInstruction, prompt)
+          queryBackgroundAi(prompt, systemInstruction)
         }
 
       else ->
@@ -590,15 +1034,12 @@ class MultiAiResearchEngine(
   ): String {
     val cleanUtterance = sanitizePlainTextQuestion(utterance)
     if (cleanUtterance.isBlank()) return ""
-    val keys = keysStore.getKeys()
     val systemPrompt =
       "You are a real-time speech translator. Translate the user's spoken phrase accurately into $targetLanguageLabel. Output ONLY the natural translated text with zero explanations, notes, or quotation marks."
     return try {
-      queryBestAvailableAi(
-        keys = keys,
-        primaryFirebaseModel = MODEL_GEMINI_LITE,
-        systemInstruction = systemPrompt,
+      queryBackgroundAi(
         prompt = cleanUtterance,
+        systemInstruction = systemPrompt,
       ).trim()
     } catch (e: CancellationException) {
       throw e
@@ -611,15 +1052,12 @@ class MultiAiResearchEngine(
   internal suspend fun structureReceiptForExcel(rawReceiptText: String): String? {
     val clean = sanitizePlainTextQuestion(rawReceiptText)
     if (clean.isBlank()) return null
-    val keys = keysStore.getKeys()
     val systemPrompt =
       "Extract expense line items from the receipt text. Output one line per expense using exact pipe format: Date | Merchant | Category | Amount | Notes. Use plain text only with no markdown or headers."
     return try {
-      queryBestAvailableAi(
-        keys = keys,
-        primaryFirebaseModel = MODEL_GEMINI_FLASH,
-        systemInstruction = systemPrompt,
+      queryBackgroundAi(
         prompt = clean,
+        systemInstruction = systemPrompt,
       )
     } catch (e: CancellationException) {
       throw e
@@ -652,7 +1090,7 @@ class MultiAiResearchEngine(
     }
 
     var lastError: Throwable? = null
-    val geminiModels = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
+    val geminiModels = listOf("gemini-3.5-flash-lite")
     for (modelId in geminiModels) {
       val result =
         try {
@@ -686,56 +1124,128 @@ class MultiAiResearchEngine(
     throw lastError ?: IOException("Live Web Search failed. Please check your Gemini API key.")
   }
 
-  private suspend fun queryGeminiFlash(
+  private suspend fun askGeminiWithFailover(
+    selectedModel: FreeAiModel,
     keys: FreeAiKeys,
     question: String,
     systemInstruction: String,
     onLiveStatus: (String) -> Unit,
     onStreamText: (String) -> Unit,
   ): ResearchResult {
-    onLiveStatus("Searching with Gemini 3.8 Flash…")
-    val answer =
-      queryBestAvailableAi(
-        keys = keys,
-        primaryFirebaseModel = MODEL_GEMINI_FLASH,
+    val chain =
+      when (selectedModel) {
+        FreeAiModel.GEMINI_3_8_FLASH ->
+          listOf(FreeAiModel.GEMINI_3_8_FLASH, FreeAiModel.GEMINI_3_5_LITE, FreeAiModel.GEMINI_3_1_LITE)
+        FreeAiModel.GEMINI_3_5_LITE ->
+          listOf(FreeAiModel.GEMINI_3_5_LITE, FreeAiModel.GEMINI_3_1_LITE, FreeAiModel.GEMINI_3_8_FLASH)
+        FreeAiModel.GEMINI_3_1_LITE ->
+          listOf(FreeAiModel.GEMINI_3_1_LITE, FreeAiModel.GEMINI_3_5_LITE, FreeAiModel.GEMINI_3_8_FLASH)
+        else ->
+          listOf(FreeAiModel.GEMINI_3_5_LITE, FreeAiModel.GEMINI_3_1_LITE, FreeAiModel.GEMINI_3_8_FLASH)
+      }
+
+    var lastError: Throwable? = null
+
+    for (candidate in chain) {
+      if (isModelRateLimited(candidate)) {
+        Log.d(TAG, "Skipping rate-limited model: ${candidate.displayName}")
+        continue
+      }
+
+      onLiveStatus("Searching with ${candidate.displayName}…")
+      val candidateModelId = candidate.geminiModelId ?: MODEL_GEMINI_3_5_LITE
+
+      val attempt = runCatching {
+        executeSingleGeminiModel(
+          keys = keys,
+          modelId = candidateModelId,
+          systemInstruction = systemInstruction,
+          prompt = question,
+          onStreamText = onStreamText,
+        )
+      }
+
+      if (attempt.isSuccess) {
+        val text = attempt.getOrThrow()
+        if (text.isNotBlank()) {
+          return ResearchResult(
+            text = text,
+            isBeastReport = false,
+            attributionTags = listOf(candidate.displayName.uppercase()),
+            resolvedModel = candidate,
+          )
+        }
+      } else {
+        val err = attempt.exceptionOrNull()!!
+        if (err is CancellationException) throw err
+        lastError = err
+        Log.w(TAG, "Gemini attempt for ${candidate.displayName} failed: ${err.message}", err)
+        if (err.isRateLimitOrQuotaError()) {
+          markModelRateLimited(candidate)
+          Log.w(TAG, "Marked ${candidate.displayName} as rate-limited, silently failing over...")
+        }
+      }
+    }
+
+    // Backup provider failover if all Gemini models failed or hit quota
+    onLiveStatus("Routing to available backup provider…")
+    val backupAttempt = runCatching {
+      tryOptionalUserKeys(
+        keys = keys.copy(geminiKey = ""),
         systemInstruction = systemInstruction,
         prompt = question,
-        allowOtherProvidersFallback = false,
+        useGoogleSearchIfKey = false,
+        allowOtherProvidersFallback = true,
         disableThinking = true,
         onStreamText = onStreamText,
       )
-    return ResearchResult(
-      text = answer,
-      isBeastReport = false,
-      attributionTags = listOf("GEMINI 3.8 FLASH"),
-    )
+    }
+
+    val backupResult = backupAttempt.getOrNull()?.getOrNull()
+    if (!backupResult.isNullOrBlank()) {
+      val backupResolvedModel =
+        if (keys.hasOpenRouterOrGroqKey) FreeAiModel.LLAMA_3_3_70B else FreeAiModel.CLOUDFLARE_AI
+      return ResearchResult(
+        text = backupResult,
+        isBeastReport = false,
+        attributionTags = listOf("BACKUP PROVIDER"),
+        resolvedModel = backupResolvedModel,
+      )
+    }
+
+    throw lastError ?: IOException("All Gemini models and backup providers are currently unavailable or rate-limited.")
   }
 
-  private suspend fun queryGeminiThinking(
+  private suspend fun executeSingleGeminiModel(
     keys: FreeAiKeys,
-    question: String,
+    modelId: String,
     systemInstruction: String,
-    onLiveStatus: (String) -> Unit,
-    onStreamText: (String) -> Unit,
-  ): ResearchResult {
-    onLiveStatus("Thinking with Gemini 3.8 Pro…")
-    val reasoningSystem =
-      "$systemInstruction\n\nThink step by step, verify logic and edge cases thoroughly, and give a clear, structured, accurate answer."
-    val answer =
-      queryBestAvailableAi(
-        keys = keys,
-        primaryFirebaseModel = MODEL_GEMINI_FLASH,
-        systemInstruction = reasoningSystem,
-        prompt = question,
-        allowOtherProvidersFallback = false,
-        disableThinking = false,
+    prompt: String,
+    onStreamText: (String) -> Unit = {},
+  ): String {
+    if (keys.hasGeminiKey) {
+      return callGeminiUserKeyApi(
+        apiKey = keys.geminiKey.trim(),
+        modelId = modelId,
+        systemInstruction = systemInstruction,
+        prompt = prompt,
+        useGoogleSearch = false,
+        disableThinking = true,
         onStreamText = onStreamText,
       )
-    return ResearchResult(
-      text = answer,
-      isBeastReport = false,
-      attributionTags = listOf("GEMINI 3.8 • THINKING"),
-    )
+    }
+
+    if (isFirebaseAvailable()) {
+      return callFirebaseAi(
+        modelId = modelId,
+        systemInstruction = systemInstruction,
+        prompt = prompt,
+        timeoutMs = AI_TIMEOUT_MS,
+        onStreamText = onStreamText,
+      )
+    }
+
+    throw MissingAiConfigException("No Gemini API key or Firebase configuration available.")
   }
 
   private suspend fun queryDeepSeekR1(
@@ -1055,6 +1565,12 @@ class MultiAiResearchEngine(
     userKeyAttempt.getOrNull()?.let { return it }
 
     userKeyAttempt.exceptionOrNull()?.let { realProviderError ->
+      if (realProviderError.isRateLimitOrQuotaError()) {
+        throw IOException(
+          "Gemini Free Tier quota exceeded (limit: 20 requests/day). Please select 'Fast Lite / Llama 4', 'DeepSeek R1 Reasoning', or 'Cloudflare Workers AI' from the top model menu.",
+          realProviderError,
+        )
+      }
       throw realProviderError
     }
 
@@ -1078,7 +1594,7 @@ class MultiAiResearchEngine(
     onStreamText: (String) -> Unit = {},
   ): Result<String?> {
     var lastError: Throwable? = null
-    val geminiModels = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
+    val geminiModels = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-1.5-flash")
     for (modelId in geminiModels) {
       val direct =
         try {
@@ -1095,8 +1611,9 @@ class MultiAiResearchEngine(
           throw e
         } catch (e: Exception) {
           lastError = e
-          Log.w(TAG, "Gemini user key call failed for $modelId", e)
+          Log.w(TAG, "Gemini user key call failed for $modelId: ${e.message}", e)
           if (e.isTimeoutError() || e.isFatalAuthOrConfigError()) break
+          if (e.isRateLimitOrQuotaError()) continue
           null
         }
       if (!direct.isNullOrBlank()) return Result.success(direct)
@@ -1445,7 +1962,7 @@ class MultiAiResearchEngine(
   ): Bitmap? {
     if (!keys.hasGeminiKey) return null
     val apiKey = keys.geminiKey.trim()
-    val imageModels = listOf("gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation")
+    val imageModels = listOf("gemini-3.5-flash-lite", "gemini-2.0-flash-exp-image-generation")
     for (modelId in imageModels) {
       val bmp =
         runCatching {
@@ -1517,14 +2034,11 @@ class MultiAiResearchEngine(
       )
     val raw =
       runCatching {
-        withTimeout(14_000L) {
-          queryBestAvailableAi(
-            keys = keys,
-            primaryFirebaseModel = MODEL_GEMINI_LITE,
+        withTimeout(45_000L) {
+          queryBackgroundAi(
+            prompt = diagramPrompt,
             systemInstruction =
               "You convert complex explanations into one crisp [DIAGRAM_SPEC]...[/DIAGRAM_SPEC] JSON block. Output ONLY valid [DIAGRAM_SPEC]...[/DIAGRAM_SPEC] JSON with 4 to 7 short node labels (under 22 chars each).",
-            prompt = diagramPrompt,
-            disableThinking = true,
           )
         }
       }.onFailure {
@@ -1578,86 +2092,17 @@ class MultiAiResearchEngine(
     useGoogleSearch: Boolean,
     disableThinking: Boolean = true,
     onStreamText: (String) -> Unit = {},
-  ): String =
-    withContext(Dispatchers.IO) {
-      val payload =
-        JSONObject().apply {
-          if (systemInstruction.isNotBlank()) {
-            put(
-              "systemInstruction",
-              JSONObject().put(
-                "parts",
-                JSONArray().put(JSONObject().put("text", systemInstruction)),
-              ),
-            )
-          }
-          put(
-            "contents",
-            JSONArray().put(
-              JSONObject().put(
-                "parts",
-                JSONArray().put(JSONObject().put("text", prompt)),
-              ),
-            ),
-          )
-          if (modelId.startsWith("gemini-2.5-flash")) {
-            put(
-              "generationConfig",
-              JSONObject().put(
-                "thinkingConfig",
-                JSONObject().put("thinkingBudget", if (disableThinking) 0 else 1024),
-              ),
-            )
-          }
-          if (useGoogleSearch) {
-            put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-          }
-        }
-
-      val url =
-        "https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse&key=$apiKey"
-      val request =
-        Request.Builder()
-          .url(url)
-          .post(payload.toString().toRequestBody("application/json".toMediaType()))
-          .build()
-
-      client.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) {
-          val raw = response.body?.string().orEmpty()
-          throw IOException("Gemini HTTP ${response.code}: ${extractErrorMessage(raw)}")
-        }
-        val source = response.body?.source() ?: throw IOException("Empty Gemini stream")
-        val textBuilder = StringBuilder()
-        while (true) {
-          val line = source.readUtf8Line() ?: break
-          val trimmed = line.trim()
-          if (!trimmed.startsWith("data:")) continue
-          val dataJson = trimmed.removePrefix("data:").trim()
-          if (dataJson.isEmpty() || dataJson == "[DONE]") continue
-          val chunkJson = runCatching { JSONObject(dataJson) }.getOrNull() ?: continue
-          val parts =
-            chunkJson
-              .optJSONArray("candidates")
-              ?.optJSONObject(0)
-              ?.optJSONObject("content")
-              ?.optJSONArray("parts")
-              ?: continue
-          var added = false
-          for (i in 0 until parts.length()) {
-            val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
-            if (partText.isNotEmpty()) {
-              textBuilder.append(partText)
-              added = true
-            }
-          }
-          if (added) {
-            onStreamText(textBuilder.toString())
-          }
-        }
-        textBuilder.toString().trim().ifEmpty { throw IOException("Blank Gemini output") }
-      }
-    }
+  ): String {
+    return callGeminiUserKeyApiWithGrounding(
+      apiKey = apiKey,
+      modelId = modelId,
+      systemInstruction = systemInstruction,
+      prompt = prompt,
+      useGoogleSearch = useGoogleSearch,
+      disableThinking = disableThinking,
+      onStreamText = onStreamText,
+    ).text
+  }
 
   private suspend fun callGeminiUserKeyApiWithGrounding(
     apiKey: String,
@@ -1667,109 +2112,122 @@ class MultiAiResearchEngine(
     useGoogleSearch: Boolean,
     disableThinking: Boolean = true,
     onStreamText: (String) -> Unit = {},
+    onStreamCitations: (List<SearchCitation>) -> Unit = {},
   ): GeminiApiResult =
     withContext(Dispatchers.IO) {
-      val payload =
-        JSONObject().apply {
-          if (systemInstruction.isNotBlank()) {
-            put(
-              "systemInstruction",
-              JSONObject().put(
-                "parts",
-                JSONArray().put(JSONObject().put("text", systemInstruction)),
-              ),
-            )
-          }
-          put(
-            "contents",
-            JSONArray().put(
-              JSONObject().put(
-                "parts",
-                JSONArray().put(JSONObject().put("text", prompt)),
-              ),
-            ),
+      try {
+        executeGeminiSseRequest(
+          apiKey = apiKey,
+          modelId = modelId,
+          systemInstruction = systemInstruction,
+          prompt = prompt,
+          useGoogleSearch = useGoogleSearch,
+          includeThinkingConfig = modelId.startsWith("gemini-3.5-flash-lite"),
+          disableThinking = disableThinking,
+          onStreamText = onStreamText,
+          onStreamCitations = onStreamCitations,
+        )
+      } catch (e: IOException) {
+        val msg = e.message.orEmpty().lowercase()
+        val thinkingRejected =
+          msg.contains("http 400") && (msg.contains("thinking") || msg.contains("generationconfig"))
+        if (thinkingRejected && modelId.startsWith("gemini-3.5-flash-lite")) {
+          executeGeminiSseRequest(
+            apiKey = apiKey,
+            modelId = modelId,
+            systemInstruction = systemInstruction,
+            prompt = prompt,
+            useGoogleSearch = useGoogleSearch,
+            includeThinkingConfig = false,
+            disableThinking = disableThinking,
+            onStreamText = onStreamText,
+            onStreamCitations = onStreamCitations,
           )
-          if (modelId.startsWith("gemini-2.5-flash")) {
-            put(
-              "generationConfig",
-              JSONObject().put(
-                "thinkingConfig",
-                JSONObject().put("thinkingBudget", if (disableThinking) 0 else 1024),
-              ),
-            )
-          }
-          if (useGoogleSearch) {
-            put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
-          }
+        } else {
+          throw e
         }
-
-      val url =
-        "https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse&key=$apiKey"
-      val request =
-        Request.Builder()
-          .url(url)
-          .post(payload.toString().toRequestBody("application/json".toMediaType()))
-          .build()
-
-      client.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) {
-          val raw = response.body?.string().orEmpty()
-          throw IOException("Gemini HTTP ${response.code}: ${extractErrorMessage(raw)}")
-        }
-        val source = response.body?.source() ?: throw IOException("Empty Gemini stream")
-        val textBuilder = StringBuilder()
-        val citationsList = mutableListOf<SearchCitation>()
-        val seenUrls = mutableSetOf<String>()
-
-        while (true) {
-          val line = source.readUtf8Line() ?: break
-          val trimmed = line.trim()
-          if (!trimmed.startsWith("data:")) continue
-          val dataJson = trimmed.removePrefix("data:").trim()
-          if (dataJson.isEmpty() || dataJson == "[DONE]") continue
-          val chunkJson = runCatching { JSONObject(dataJson) }.getOrNull() ?: continue
-
-          val candidates = chunkJson.optJSONArray("candidates")
-          val candidate = candidates?.optJSONObject(0)
-          val parts = candidate?.optJSONObject("content")?.optJSONArray("parts")
-          if (parts != null) {
-            var added = false
-            for (i in 0 until parts.length()) {
-              val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
-              if (partText.isNotEmpty()) {
-                textBuilder.append(partText)
-                added = true
-              }
-            }
-            if (added) {
-              onStreamText(textBuilder.toString())
-            }
-          }
-
-          val metadata = candidate?.optJSONObject("groundingMetadata")
-          val chunks = metadata?.optJSONArray("groundingChunks")
-          if (chunks != null) {
-            for (c in 0 until chunks.length()) {
-              val chunkObj = chunks.optJSONObject(c)
-              val webObj = chunkObj?.optJSONObject("web")
-              if (webObj != null) {
-                val uri = webObj.optString("uri").trim()
-                val title = webObj.optString("title").trim().ifEmpty { uri }
-                if (uri.isNotEmpty() && seenUrls.add(uri)) {
-                  citationsList.add(SearchCitation(title = title, url = uri))
-                }
-              }
-            }
-          }
-        }
-
-        val finalText = textBuilder.toString().trim()
-        if (finalText.isEmpty() && citationsList.isEmpty()) {
-          throw IOException("Blank Gemini output")
-        }
-        GeminiApiResult(text = finalText, citations = citationsList)
       }
     }
+
+  private fun executeGeminiSseRequest(
+    apiKey: String,
+    modelId: String,
+    systemInstruction: String,
+    prompt: String,
+    useGoogleSearch: Boolean,
+    includeThinkingConfig: Boolean,
+    disableThinking: Boolean,
+    onStreamText: (String) -> Unit,
+    onStreamCitations: (List<SearchCitation>) -> Unit,
+  ): GeminiApiResult {
+    val payload =
+      JSONObject().apply {
+        if (systemInstruction.isNotBlank()) {
+          put(
+            "systemInstruction",
+            JSONObject().put(
+              "parts",
+              JSONArray().put(JSONObject().put("text", systemInstruction)),
+            ),
+          )
+        }
+        put(
+          "contents",
+          JSONArray().put(
+            JSONObject().put(
+              "parts",
+              JSONArray().put(JSONObject().put("text", prompt)),
+            ),
+          ),
+        )
+        if (includeThinkingConfig) {
+          put(
+            "generationConfig",
+            JSONObject().put(
+              "thinkingConfig",
+              JSONObject().put("thinkingBudget", if (disableThinking) 0 else 1024),
+            ),
+          )
+        }
+        if (useGoogleSearch) {
+          put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
+        }
+      }
+
+    val url =
+      "https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse&key=$apiKey"
+    val request =
+      Request.Builder()
+        .url(url)
+        .header("Accept", "text/event-stream")
+        .header("Accept-Encoding", "identity")
+        .header("Cache-Control", "no-cache")
+        .header("Content-Type", "application/json")
+        .post(payload.toString().toRequestBody("application/json".toMediaType()))
+        .build()
+
+    streamingClient.newCall(request).execute().use { response ->
+      if (!response.isSuccessful) {
+        val raw = response.body?.string().orEmpty()
+        throw IOException("Gemini HTTP ${response.code}: ${extractErrorMessage(raw)}")
+      }
+      val contentType = response.header("Content-Type").orEmpty().lowercase()
+      if (contentType.contains("application/json") && !contentType.contains("text/event-stream")) {
+        val rawBody = response.body?.string().orEmpty()
+        return GeminiSseStreamParser.parseNonSseJsonResponse(
+          rawBody = rawBody,
+          onChunkText = onStreamText,
+          onCitations = onStreamCitations,
+        )
+      }
+      val source = response.body?.source() ?: throw IOException("Empty Gemini stream")
+      return GeminiSseStreamParser.parseBufferedSource(
+        source = source,
+        onChunkText = onStreamText,
+        onCitations = onStreamCitations,
+      )
+    }
+  }
 
   private suspend fun callOpenAiCompatible(
     endpoint: String,
@@ -1797,6 +2255,9 @@ class MultiAiResearchEngine(
         Request.Builder()
           .url(endpoint)
           .header("Authorization", "Bearer $apiKey")
+          .header("Accept", "text/event-stream")
+          .header("Accept-Encoding", "identity")
+          .header("Cache-Control", "no-cache")
           .header("Content-Type", "application/json")
       if (isOpenRouter) {
         builder.header("HTTP-Referer", "https://vesper.local")
@@ -1806,7 +2267,7 @@ class MultiAiResearchEngine(
       val request =
         builder.post(payload.toString().toRequestBody("application/json".toMediaType())).build()
 
-      client.newCall(request).execute().use { response ->
+      streamingClient.newCall(request).execute().use { response ->
         if (!response.isSuccessful) {
           val raw = response.body?.string().orEmpty()
           throw IOException("Provider HTTP ${response.code}: ${extractErrorMessage(raw)}")
@@ -1828,26 +2289,32 @@ class MultiAiResearchEngine(
 
         val source = response.body?.source() ?: throw IOException("Empty provider stream")
         val textBuilder = StringBuilder()
-        while (true) {
-          val line = source.readUtf8Line() ?: break
-          val trimmed = line.trim()
-          if (!trimmed.startsWith("data:")) continue
-          val dataJson = trimmed.removePrefix("data:").trim()
-          if (dataJson.isEmpty() || dataJson == "[DONE]") continue
-          val chunkJson = runCatching { JSONObject(dataJson) }.getOrNull() ?: continue
-          val delta =
-            chunkJson.optJSONArray("choices")
-              ?.optJSONObject(0)
-              ?.optJSONObject("delta")
-              ?.optString("content")
-              .orEmpty()
-          if (delta.isNotEmpty()) {
-            textBuilder.append(delta)
-            val cleaned = stripThinkingTags(textBuilder.toString())
-            if (cleaned.isNotBlank()) {
-              onStreamText(cleaned)
+        try {
+          while (true) {
+            val line = source.readUtf8Line() ?: break
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("data:")) continue
+            val dataJson = trimmed.removePrefix("data:").trim()
+            if (dataJson.isEmpty() || dataJson == "[DONE]") continue
+            val chunkJson = runCatching { JSONObject(dataJson) }.getOrNull() ?: continue
+            val delta =
+              chunkJson.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("delta")
+                ?.optString("content")
+                .orEmpty()
+            if (delta.isNotEmpty()) {
+              textBuilder.append(delta)
+              val cleaned = stripThinkingTags(textBuilder.toString())
+              if (cleaned.isNotBlank()) {
+                onStreamText(cleaned)
+              }
             }
           }
+        } catch (e: IOException) {
+          val partial = stripThinkingTags(textBuilder.toString()).trim()
+          if (partial.isNotEmpty()) return@use partial
+          throw e
         }
         stripThinkingTags(textBuilder.toString()).trim().ifEmpty {
           throw IOException("Empty provider completion")
@@ -1916,11 +2383,14 @@ class MultiAiResearchEngine(
         Request.Builder()
           .url(endpoint)
           .header("Authorization", "Bearer $cleanToken")
+          .header("Accept", "text/event-stream")
+          .header("Accept-Encoding", "identity")
+          .header("Cache-Control", "no-cache")
           .header("Content-Type", "application/json")
           .post(payload.toString().toRequestBody("application/json".toMediaType()))
           .build()
 
-      client.newCall(request).execute().use { response ->
+      streamingClient.newCall(request).execute().use { response ->
         if (!response.isSuccessful) {
           val raw = response.body?.string().orEmpty()
           throw IOException("Cloudflare HTTP ${response.code}: ${extractErrorMessage(raw)}")
@@ -1954,27 +2424,33 @@ class MultiAiResearchEngine(
 
         val source = response.body?.source() ?: throw IOException("Empty Cloudflare stream")
         val textBuilder = StringBuilder()
-        while (true) {
-          val line = source.readUtf8Line() ?: break
-          val trimmed = line.trim()
-          if (!trimmed.startsWith("data:")) continue
-          val dataJson = trimmed.removePrefix("data:").trim()
-          if (dataJson.isEmpty() || dataJson == "[DONE]") continue
-          val chunkJson = runCatching { JSONObject(dataJson) }.getOrNull() ?: continue
-          val delta =
-            chunkJson.optJSONArray("choices")
-              ?.optJSONObject(0)
-              ?.optJSONObject("delta")
-              ?.optString("content")
-              .orEmpty()
-              .ifEmpty { chunkJson.optString("response").orEmpty() }
-          if (delta.isNotEmpty()) {
-            textBuilder.append(delta)
-            val cleaned = stripThinkingTags(textBuilder.toString())
-            if (cleaned.isNotBlank()) {
-              onStreamText(cleaned)
+        try {
+          while (true) {
+            val line = source.readUtf8Line() ?: break
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("data:")) continue
+            val dataJson = trimmed.removePrefix("data:").trim()
+            if (dataJson.isEmpty() || dataJson == "[DONE]") continue
+            val chunkJson = runCatching { JSONObject(dataJson) }.getOrNull() ?: continue
+            val delta =
+              chunkJson.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("delta")
+                ?.optString("content")
+                .orEmpty()
+                .ifEmpty { chunkJson.optString("response").orEmpty() }
+            if (delta.isNotEmpty()) {
+              textBuilder.append(delta)
+              val cleaned = stripThinkingTags(textBuilder.toString())
+              if (cleaned.isNotBlank()) {
+                onStreamText(cleaned)
+              }
             }
           }
+        } catch (e: IOException) {
+          val partial = stripThinkingTags(textBuilder.toString()).trim()
+          if (partial.isNotEmpty()) return@use partial
+          throw e
         }
         stripThinkingTags(textBuilder.toString()).trim().ifEmpty {
           throw IOException("Empty Cloudflare Workers AI response")

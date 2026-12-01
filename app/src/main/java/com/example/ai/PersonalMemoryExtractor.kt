@@ -92,11 +92,10 @@ object PersonalMemoryExtractor {
           """.trimIndent()
 
         val raw =
-          researchEngine.queryCallerIdSource(
-            sourceIndex = 1,
+          researchEngine.queryBackgroundAi(
+            prompt = prompt,
             systemInstruction =
               "You are Vesper Personal Memory Extractor. Output strictly valid JSON arrays of durable personal facts and categories (Preference, Project, Device, Goal, Habit, Personal).",
-            prompt = prompt,
           )
         parseAiFactsJson(raw)
       }.getOrNull()

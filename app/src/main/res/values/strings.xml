@@ -7,7 +7,7 @@
     <string name="login_continue_google">Continue with Google</string>
     <string name="login_continue_guest">Continue as Guest</string>
     <string name="login_signing_in">Authenticating…</string>
-    <string name="login_web_client_id_hint">Configure WEB_CLIENT_ID in LoginScreen.kt for live Google Sign-In, or tap Continue as Guest.</string>
+    <string name="login_web_client_id_hint">Configure GOOGLE_WEB_CLIENT_ID in Secrets (or default_web_client_id in google-services.json) for Google Sign-In, or tap Continue as Guest.</string>
     <string name="login_copy_sha1">Copy APK SHA-1</string>
     <string name="login_sha1_copied">SHA-1 copied</string>
 
@@ -26,9 +26,9 @@
     <string name="tag_local_action">LOCAL ACTION</string>
     <string name="tag_app_handoff">APP HANDOFF</string>
     <string name="tag_research">RESEARCH</string>
-    <string name="tag_beast_research">BEAST DEEP RESEARCH</string>
+    <string name="tag_beast_research">ADVANCED DEEP RESEARCH</string>
     <string name="tag_processing">SYNTHESIZING</string>
-    <string name="beast_toggle_label">Beast Research</string>
+    <string name="beast_toggle_label">Advanced Deep Research</string>
     <string name="beast_step_overview">1. Overview</string>
     <string name="beast_step_live_web">2. Live Web</string>
     <string name="beast_step_deep_logic">3. Deep Logic</string>

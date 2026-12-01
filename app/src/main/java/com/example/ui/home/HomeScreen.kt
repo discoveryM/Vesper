@@ -409,9 +409,17 @@ fun HomeScreen(
     }
   }
 
-  LaunchedEffect(uiState.messages.size, uiState.isGenerating) {
+  val streamingMessageLength =
+    if (uiState.isGenerating) uiState.messages.lastOrNull()?.text?.length ?: 0 else 0
+  LaunchedEffect(uiState.messages.size, uiState.isGenerating, streamingMessageLength / 120) {
     val target = (uiState.messages.size + if (uiState.isGenerating) 1 else 0) - 1
-    if (target >= 0) listState.animateScrollToItem(target)
+    if (target >= 0) {
+      if (uiState.isGenerating && streamingMessageLength > 0) {
+        listState.scrollToItem(target)
+      } else {
+        listState.animateScrollToItem(target)
+      }
+    }
   }
 
   ModalNavigationDrawer(
@@ -463,6 +471,8 @@ fun HomeScreen(
         VesperTopBar(
           userProfile = userProfile,
           selectedModel = uiState.selectedModel,
+          rateLimitedModels = uiState.rateLimitedModels,
+          hydrogenRemainingRequests = uiState.hydrogenRemainingRequests,
           onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
           onSelectModel = viewModel::selectModel,
           onPrivacyClick = { showPrivacyCard = !showPrivacyCard },
@@ -562,7 +572,11 @@ fun HomeScreen(
                   item(key = "synthesizing_indicator") {
                     val beast = uiState.beastProgress
                     if (beast != null) {
-                      BeastResearchProgressCard(progress = beast)
+                      BeastResearchProgressCard(
+                        progress = beast,
+                        remainingQuota = uiState.hydrogenRemainingRequests,
+                        isFasterMode = uiState.isFasterHydrogenMode,
+                      )
                     } else {
                       LiveSynthesisIndicator(
                         isAssembling = uiState.isAssemblingResponse,
@@ -685,29 +699,44 @@ fun HomeScreen(
                 ),
               ),
         ) {
-          FloatingInputCapsule(
-            inputText = uiState.inputText,
-            pendingAttachment = uiState.pendingAttachment,
-            isListening = uiState.isListening,
-            isBeastResearchEnabled =
-              uiState.isBeastToggleEnabled || uiState.selectedModel == FreeAiModel.BEAST_MODE,
-            onToggleBeastResearch = viewModel::toggleBeastResearch,
-            onInputChanged = viewModel::onInputChanged,
-            onOpenAttachments = { showAttachmentSheet = true },
-            onClearAttachment = viewModel::clearAttachment,
-            onToggleListening = {
-              if (uiState.isListening) {
-                releaseInlineMic()
-              } else {
-                val granted =
-                  ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED
-                if (granted) startInlineMicCapture()
-                else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-              }
-            },
-            onSend = { viewModel.submitCommand() },
-          )
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 680.dp),
+          ) {
+            AnimatedVisibility(
+              visible = uiState.selectedModel == FreeAiModel.BEAST_MODE,
+              enter = fadeIn() + expandVertically(),
+              exit = fadeOut() + shrinkVertically(),
+            ) {
+              DeepResearchModeControlBar(
+                remainingQuota = uiState.hydrogenRemainingRequests,
+                isFasterMode = uiState.isFasterHydrogenMode,
+                onToggleFasterMode = viewModel::toggleFasterHydrogenMode,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+              )
+            }
+
+            FloatingInputCapsule(
+              inputText = uiState.inputText,
+              pendingAttachment = uiState.pendingAttachment,
+              isListening = uiState.isListening,
+              onInputChanged = viewModel::onInputChanged,
+              onOpenAttachments = { showAttachmentSheet = true },
+              onClearAttachment = viewModel::clearAttachment,
+              onToggleListening = {
+                if (uiState.isListening) {
+                  releaseInlineMic()
+                } else {
+                  val granted =
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                      PackageManager.PERMISSION_GRANTED
+                  if (granted) startInlineMicCapture()
+                  else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+              },
+              onSend = { viewModel.submitCommand() },
+            )
+          }
         }
       }
     }
@@ -861,6 +890,8 @@ fun HomeScreen(
 private fun VesperTopBar(
   userProfile: UserProfile,
   selectedModel: FreeAiModel,
+  rateLimitedModels: Set<FreeAiModel> = emptySet(),
+  hydrogenRemainingRequests: Int = 20,
   onOpenDrawer: () -> Unit,
   onSelectModel: (FreeAiModel) -> Unit,
   onPrivacyClick: () -> Unit,
@@ -925,7 +956,7 @@ private fun VesperTopBar(
               .background(if (isBeast) tokens.accentSilverBlue else tokens.statusGreen),
         )
         Text(
-          text = selectedModel.pillLabel,
+          text = if (isBeast) "⚡ ${selectedModel.pillLabel} ($hydrogenRemainingRequests/20)" else selectedModel.pillLabel,
           style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
           color = tokens.textPrimary,
           maxLines = 1,
@@ -948,30 +979,68 @@ private fun VesperTopBar(
         shape = RoundedCornerShape(18.dp),
         modifier =
           Modifier
-            .width(304.dp)
+            .width(320.dp)
             .hairlineBorder(RoundedCornerShape(18.dp), tokens.capsuleBorder),
       ) {
         FreeAiModel.entries.forEach { model ->
           val active = model == selectedModel
+          val isRateLimited = rateLimitedModels.contains(model)
+          val isBeastModel = model == FreeAiModel.BEAST_MODE
+
           DropdownMenuItem(
             onClick = {
-              onSelectModel(model)
-              modelMenuExpanded = false
+              if (!isRateLimited) {
+                onSelectModel(model)
+                modelMenuExpanded = false
+              }
             },
+            enabled = !isRateLimited,
             modifier = Modifier.testTag("model_option_${model.name.lowercase()}"),
             text = {
               Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                  text = model.displayName,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = if (active) tokens.accentSilverBlue else tokens.textPrimary,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    text = model.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = when {
+                      isRateLimited -> tokens.textSecondary.copy(alpha = 0.45f)
+                      active -> tokens.accentSilverBlue
+                      else -> tokens.textPrimary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  if (isRateLimited) {
+                    Text(
+                      text = "Limit Reached",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = tokens.errorText,
+                      modifier =
+                        Modifier
+                          .clip(CircleShape)
+                          .background(tokens.errorSurface)
+                          .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                  } else if (isBeastModel) {
+                    Text(
+                      text = if (hydrogenRemainingRequests > 0) "⚡ $hydrogenRemainingRequests/20" else "⚡ 0/20 Limit",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = if (hydrogenRemainingRequests > 0) tokens.accentSilverBlue else tokens.errorText,
+                      modifier =
+                        Modifier
+                          .clip(CircleShape)
+                          .background(if (hydrogenRemainingRequests > 0) tokens.userBubble else tokens.errorSurface)
+                          .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                  }
+                }
                 Text(
                   text = model.subtitle,
                   style = MaterialTheme.typography.bodySmall,
-                  color = tokens.textSecondary,
+                  color = if (isRateLimited) tokens.textSecondary.copy(alpha = 0.35f) else tokens.textSecondary,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -1957,7 +2026,11 @@ private fun VisualExplanationSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BeastResearchProgressCard(progress: BeastStepProgress) {
+private fun BeastResearchProgressCard(
+  progress: BeastStepProgress,
+  remainingQuota: Int = 20,
+  isFasterMode: Boolean = false,
+) {
   val tokens = VesperTokens.colors
   val cardShape = RoundedCornerShape(18.dp)
   val pulse by
@@ -1978,27 +2051,56 @@ private fun BeastResearchProgressCard(progress: BeastStepProgress) {
     }
   }
 
-  val steps =
-    listOf(
-      stringResource(R.string.beast_step_overview) to progress.overviewDone,
-      stringResource(R.string.beast_step_live_web) to progress.liveWebDone,
-      stringResource(R.string.beast_step_deep_logic) to progress.deepLogicDone,
-      stringResource(R.string.beast_step_critique) to progress.critiqueDone,
-    )
-
   Surface(
     color = tokens.elevatedSurface,
     shape = cardShape,
     modifier =
       Modifier
         .fillMaxWidth()
-        .hairlineBorder(cardShape, tokens.capsuleBorder)
+        .hairlineBorder(cardShape, tokens.focusedBorder)
         .testTag("beast_progress_card"),
   ) {
     Column(
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
       modifier = Modifier.fillMaxWidth().padding(16.dp),
     ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "Deep Research with Gemini 4 Hydrogen",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = tokens.textPrimary,
+          )
+          Text(
+            text = if (isFasterMode) "Speed Mode • Thinking: Low" else "Deep Reasoning • Thinking: High",
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.accentSilverBlue,
+          )
+        }
+        Text(
+          text = if (remainingQuota > 0) "⚡ $remainingQuota/20 left" else "⚡ 0/20 Limit",
+          style = MaterialTheme.typography.labelSmall,
+          color = if (remainingQuota > 0) tokens.accentSilverBlue else tokens.errorText,
+          modifier =
+            Modifier
+              .clip(CircleShape)
+              .background(if (remainingQuota > 0) tokens.userBubble else tokens.errorSurface)
+              .padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+      }
+
+      val steps =
+        listOf(
+          stringResource(R.string.beast_step_overview) to progress.overviewDone,
+          stringResource(R.string.beast_step_live_web) to progress.liveWebDone,
+          stringResource(R.string.beast_step_deep_logic) to progress.deepLogicDone,
+          stringResource(R.string.beast_step_critique) to progress.critiqueDone,
+        )
+
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2062,6 +2164,100 @@ private fun BeastResearchProgressCard(progress: BeastStepProgress) {
 }
 
 @Composable
+private fun DeepResearchModeControlBar(
+  remainingQuota: Int,
+  isFasterMode: Boolean,
+  onToggleFasterMode: (Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val tokens = VesperTokens.colors
+  val cardShape = RoundedCornerShape(16.dp)
+
+  Surface(
+    color = tokens.elevatedSurface,
+    shape = cardShape,
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .hairlineBorder(cardShape, tokens.focusedBorder)
+        .testTag("deep_research_control_bar"),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier =
+          Modifier
+            .clip(CircleShape)
+            .background(if (remainingQuota > 0) tokens.userBubble else tokens.errorSurface)
+            .hairlineBorder(
+              CircleShape,
+              if (remainingQuota > 0) tokens.hairlineBorder else tokens.errorBorder,
+            )
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .testTag("hydrogen_quota_badge"),
+      ) {
+        Box(
+          modifier =
+            Modifier
+              .size(6.dp)
+              .clip(CircleShape)
+              .background(if (remainingQuota > 0) tokens.statusGreen else tokens.errorText),
+        )
+        Text(
+          text = if (remainingQuota > 0) "⚡ $remainingQuota/20 left today" else "⚡ 0/20 left — Limit Reached",
+          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+          color = if (remainingQuota > 0) tokens.textPrimary else tokens.errorText,
+        )
+      }
+
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier =
+          Modifier
+            .clip(CircleShape)
+            .clickable(role = Role.Switch) { onToggleFasterMode(!isFasterMode) }
+            .padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+            .testTag("faster_hydrogen_toggle_row"),
+      ) {
+        Column(horizontalAlignment = Alignment.End) {
+          Text(
+            text = "Faster with Gemini 4 Hydrogen",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (isFasterMode) tokens.accentSilverBlue else tokens.textPrimary,
+          )
+          Text(
+            text = if (isFasterMode) "Thinking: Low (fast answers)" else "Thinking: High (deep reasoning)",
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+            color = tokens.textSecondary,
+          )
+        }
+        Switch(
+          checked = isFasterMode,
+          onCheckedChange = onToggleFasterMode,
+          colors =
+            SwitchDefaults.colors(
+              checkedThumbColor = tokens.accentSilverBlue,
+              checkedTrackColor = tokens.accentSilverBlue.copy(alpha = 0.35f),
+              uncheckedThumbColor = tokens.textSecondary,
+              uncheckedTrackColor = tokens.canvasBackground,
+            ),
+          modifier = Modifier.scale(0.8f).testTag("faster_hydrogen_switch"),
+        )
+      }
+    }
+  }
+}
+
+@Composable
 private fun LiveSynthesisIndicator(
   isAssembling: Boolean,
 ) {
@@ -2117,8 +2313,6 @@ private fun FloatingInputCapsule(
   inputText: String,
   pendingAttachment: AttachmentFile?,
   isListening: Boolean,
-  isBeastResearchEnabled: Boolean,
-  onToggleBeastResearch: () -> Unit,
   onInputChanged: (String) -> Unit,
   onOpenAttachments: () -> Unit,
   onClearAttachment: () -> Unit,
@@ -2150,43 +2344,6 @@ private fun FloatingInputCapsule(
         .imePadding()
         .padding(horizontal = 16.dp, vertical = 12.dp),
   ) {
-    // Controls row: Beast Research toggle pill
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier =
-          Modifier
-            .minimumInteractiveComponentSize()
-            .clip(CircleShape)
-            .background(if (isBeastResearchEnabled) tokens.userBubble else tokens.elevatedSurface)
-            .hairlineBorder(
-              CircleShape,
-              if (isBeastResearchEnabled) tokens.focusedBorder else tokens.hairlineBorder,
-            )
-            .clickable(role = Role.Switch, onClick = onToggleBeastResearch)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-            .testTag("beast_research_toggle"),
-      ) {
-        Box(
-          modifier =
-            Modifier
-              .size(6.dp)
-              .clip(CircleShape)
-              .background(if (isBeastResearchEnabled) tokens.accentSilverBlue else tokens.textMuted),
-        )
-        Text(
-          text = stringResource(R.string.beast_toggle_label),
-          style = MaterialTheme.typography.labelMedium,
-          color = if (isBeastResearchEnabled) tokens.accentSilverBlue else tokens.textSecondary,
-        )
-      }
-    }
-
     Surface(
       color = tokens.elevatedSurface,
       shape = capsuleShape,
