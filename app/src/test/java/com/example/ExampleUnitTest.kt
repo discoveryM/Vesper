@@ -35,12 +35,13 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun sevenFreeAiEnginesConfigured() {
-    assertEquals(7, FreeAiModel.entries.size)
+  fun eightFreeAiEnginesConfiguredInPriorityOrder() {
+    assertEquals(8, FreeAiModel.entries.size)
     assertEquals(
       listOf(
         "Gemini 3.8 Flash",
-        "Gemini 3.8 Thinking",
+        "Gemini 3.5 Flash-Lite",
+        "Gemini 3.1 Flash-Lite",
         "Live Web Search",
         "DeepSeek R1 Reasoning",
         "Fast Lite / Llama 4",

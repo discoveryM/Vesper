@@ -714,8 +714,38 @@ class MultiAiResearchEngine(
       }
     }
 
-    // 4. Fallback Step C: Multi-angle Beast fallback or backup providers (Groq/OpenRouter/Cloudflare)
-    if (keys.hasAnyKey || isFirebaseAvailable()) {
+    // 4. Fallback Step C: Backup providers (Groq/OpenRouter/Cloudflare) or Firebase Beast fallback
+    if (keys.hasOpenRouterOrGroqKey || keys.hasCloudflareKey) {
+      onLiveStatus("Failing over Deep Research to backup provider…")
+      val backupAttempt = runCatching {
+        tryOptionalUserKeys(
+          keys = keys.copy(geminiKey = ""),
+          systemInstruction = deepSystemPrompt,
+          prompt = question,
+          useGoogleSearchIfKey = false,
+          allowOtherProvidersFallback = true,
+          disableThinking = false,
+          onStreamText = onStreamText,
+        )
+      }
+      val backupText = backupAttempt.getOrNull()?.getOrNull()
+      if (!backupText.isNullOrBlank()) {
+        val resolvedBackup =
+          if (keys.hasOpenRouterOrGroqKey) FreeAiModel.LLAMA_3_3_70B else FreeAiModel.CLOUDFLARE_AI
+        return ResearchResult(
+          text = backupText,
+          isBeastReport = true,
+          attributionTags = listOf("BACKUP PROVIDER", "DEEP RESEARCH FALLBACK"),
+          resolvedModel = resolvedBackup,
+        )
+      }
+      backupAttempt.exceptionOrNull()?.let { err ->
+        if (err is CancellationException) throw err
+        lastError = err
+      }
+    }
+
+    if (isFirebaseAvailable()) {
       onLiveStatus("Running multi-angle Deep Research fallback…")
       try {
         return askBeastFourAngle(
@@ -737,14 +767,14 @@ class MultiAiResearchEngine(
     throw lastError ?: IOException("Deep Research failed on all available providers.")
   }
 
-  private fun executeGeminiHydrogenRequest(
+  private suspend fun executeGeminiHydrogenRequest(
     apiKey: String,
     systemInstruction: String,
     prompt: String,
     isFasterMode: Boolean,
     onStreamText: (String) -> Unit,
     onStreamCitations: (List<SearchCitation>) -> Unit = {},
-  ): GeminiApiResult {
+  ): GeminiApiResult = withContext(Dispatchers.IO) {
     fun buildPayload(includeThinkingLevel: Boolean, includeThinkingBudget: Boolean): JSONObject {
       return JSONObject().apply {
         if (systemInstruction.isNotBlank()) {
@@ -817,13 +847,13 @@ class MultiAiResearchEngine(
       }
     }
 
-    return try {
-      sendRequest(buildPayload(includeThinkingLevel = true, includeThinkingBudget = true))
+    try {
+      sendRequest(buildPayload(includeThinkingLevel = true, includeThinkingBudget = false))
     } catch (e: IOException) {
       val msg = e.message.orEmpty().lowercase()
       if (msg.contains("http 400") && (msg.contains("thinking") || msg.contains("generationconfig"))) {
         try {
-          sendRequest(buildPayload(includeThinkingLevel = true, includeThinkingBudget = false))
+          sendRequest(buildPayload(includeThinkingLevel = false, includeThinkingBudget = true))
         } catch (e2: IOException) {
           sendRequest(buildPayload(includeThinkingLevel = false, includeThinkingBudget = false))
         }

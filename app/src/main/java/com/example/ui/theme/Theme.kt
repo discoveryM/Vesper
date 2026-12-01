@@ -172,6 +172,9 @@ data class VesperExtendedTokens(
   val accentSilverBlue: Color = SoftSilverBlue,
   val accentSilverBlueHalo: Color = SoftSilverBlueHalo,
   val statusGreen: Color = StatusEmerald,
+  val errorText: Color = Color(0xFFFF6B6B),
+  val errorSurface: Color = Color(0x24FF6B6B),
+  val errorBorder: Color = Color(0x55FF6B6B),
 )
 
 val LocalVesperTokens = staticCompositionLocalOf { VesperExtendedTokens() }
