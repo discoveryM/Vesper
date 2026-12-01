@@ -4,13 +4,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.core.content.edit
-import com.example.ai.CallerIdResearchEngine
 import com.example.security.SecurityShieldEngine
 
 enum class ClipboardActionType(
   val pillLabel: String,
 ) {
-  PHONE_NUMBER(pillLabel = "Scan Caller ID & Spam"),
   URL_LINK(pillLabel = "Check Link Safety"),
   LONG_TEXT(pillLabel = "Summarize Copied Text"),
   FOREIGN_TEXT(pillLabel = "Translate Text"),
@@ -79,17 +77,7 @@ object SmartClipboardClassifier {
     val clean = rawText.trim()
     if (clean.length < 4) return null
 
-    // 1. Phone number -> "Scan Caller ID & Spam"
-    val phone = CallerIdResearchEngine.extractPhoneNumber(clean)
-    if (phone != null && clean.length <= 42) {
-      return SmartClipboardSuggestion(
-        type = ClipboardActionType.PHONE_NUMBER,
-        rawText = clean,
-        commandToRun = phone,
-      )
-    }
-
-    // 2. URL/Link -> "Check Link Safety"
+    // 1. URL/Link -> "Check Link Safety"
     val url = SecurityShieldEngine.extractFirstUrl(clean)
     if (url != null && clean.length <= 240) {
       return SmartClipboardSuggestion(

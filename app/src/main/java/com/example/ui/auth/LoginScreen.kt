@@ -91,6 +91,7 @@ import com.example.ui.theme.VesperTheme
 import com.example.ui.theme.VesperTokens
 import com.example.ui.theme.hairlineBorder
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import java.security.SecureRandom
@@ -199,13 +200,13 @@ fun LoginScreen(
       context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
     val defaultClientId =
       if (webClientResId != 0) context.getString(webClientResId) else ""
-    val serverClientId =
-      resolveGoogleWebClientId(
+    val candidateClientIds =
+      resolveCandidateWebClientIds(
         buildConfigWebClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID,
         defaultWebClientIdRes = defaultClientId,
       )
 
-    if (serverClientId.isBlank()) {
+    if (candidateClientIds.isEmpty()) {
       errorMessage = context.getString(R.string.login_web_client_id_hint)
       return
     }
@@ -217,30 +218,65 @@ fun LoginScreen(
 
     isAuthenticating = true
     coroutineScope.launch {
+      var activeClientId = candidateClientIds.first()
       try {
         val credentialManager = CredentialManager.create(activity)
         val nonce = generateSecureRandomNonce()
-        val googleIdOption =
-          buildGoogleIdOption(
-            serverClientId = serverClientId,
-            nonce = nonce,
-          )
-        val request =
-          GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
 
-        Log.d(
-          "Auth",
-          "Requesting Google ID credential via GetGoogleIdOption (filterByAuthorizedAccounts=false, serverClientId=$serverClientId, package=${context.packageName})",
-        )
+        var result: androidx.credentials.GetCredentialResponse? = null
+        var lastCredError: GetCredentialException? = null
 
-        val result =
-          credentialManager.getCredential(
-            context = activity,
-            request = request,
+        for (clientId in candidateClientIds) {
+          activeClientId = clientId
+          val googleIdOption =
+            buildGoogleIdOption(
+              serverClientId = clientId,
+              nonce = nonce,
+            )
+          val idRequest =
+            GetCredentialRequest.Builder()
+              .addCredentialOption(googleIdOption)
+              .build()
+
+          Log.d(
+            "Auth",
+            "Requesting Google ID credential via GetGoogleIdOption (filterByAuthorizedAccounts=false, serverClientId=$clientId, package=${context.packageName})",
           )
-        val credential = result.credential
+
+          try {
+            result = credentialManager.getCredential(context = activity, request = idRequest)
+            break
+          } catch (e: NoCredentialException) {
+            lastCredError = e
+            Log.w(
+              "Auth",
+              "GetGoogleIdOption threw NoCredentialException for $clientId; falling back to GetSignInWithGoogleOption",
+              e,
+            )
+            val signInButtonOption =
+              GetSignInWithGoogleOption.Builder(clientId)
+                .setNonce(nonce)
+                .build()
+            val explicitRequest =
+              GetCredentialRequest.Builder()
+                .addCredentialOption(signInButtonOption)
+                .build()
+            try {
+              result = credentialManager.getCredential(context = activity, request = explicitRequest)
+              break
+            } catch (e2: NoCredentialException) {
+              lastCredError = e2
+              Log.w(
+                "Auth",
+                "GetSignInWithGoogleOption also threw NoCredentialException for $clientId",
+                e2,
+              )
+            }
+          }
+        }
+
+        val finalResult = result ?: throw (lastCredError ?: NoCredentialException("No credentials available"))
+        val credential = finalResult.credential
         if (
           credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -288,7 +324,7 @@ fun LoginScreen(
           }
         Log.e(
           "Auth",
-          "GetCredentialException [$exceptionName] type=${e.type} message=$errorDetail cause=$causeDetail package=${context.packageName} sha1=${packageSha1 ?: "unknown"} serverClientId=$serverClientId",
+          "GetCredentialException [$exceptionName] type=${e.type} message=$errorDetail cause=$causeDetail package=${context.packageName} sha1=${packageSha1 ?: "unknown"} serverClientId=$activeClientId",
           e,
         )
         showSha1CopyAction = packageSha1 != null
@@ -297,7 +333,7 @@ fun LoginScreen(
             exception = e,
             packageName = context.packageName,
             packageSha1 = packageSha1,
-            serverClientId = serverClientId,
+            serverClientId = activeClientId,
           )
       } finally {
         isAuthenticating = false
@@ -604,28 +640,36 @@ private fun GoogleGVectorIcon(modifier: Modifier = Modifier) {
   }
 }
 
+private const val FALLBACK_USER_WEB_CLIENT_ID =
+  "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com"
+
+private fun String.isValidWebClientId(): Boolean {
+  val trimmed = trim()
+  return trimmed.isNotBlank() &&
+    !trimmed.startsWith("YOUR_", ignoreCase = true) &&
+    !trimmed.endsWith("_DEFAULT_VALUE", ignoreCase = true)
+}
+
+internal fun resolveCandidateWebClientIds(
+  buildConfigWebClientId: String,
+  defaultWebClientIdRes: String,
+): List<String> =
+  listOf(
+    buildConfigWebClientId.trim(),
+    FALLBACK_USER_WEB_CLIENT_ID,
+    defaultWebClientIdRes.trim(),
+  )
+    .filter { it.isValidWebClientId() }
+    .distinct()
+
 internal fun resolveGoogleWebClientId(
   buildConfigWebClientId: String,
   defaultWebClientIdRes: String,
-): String {
-  val fromBuildConfig = buildConfigWebClientId.trim()
-  if (
-    fromBuildConfig.isNotBlank() &&
-      !fromBuildConfig.startsWith("YOUR_", ignoreCase = true) &&
-      !fromBuildConfig.endsWith("_DEFAULT_VALUE", ignoreCase = true)
-  ) {
-    return fromBuildConfig
-  }
-  val fromResources = defaultWebClientIdRes.trim()
-  if (
-    fromResources.isNotBlank() &&
-      !fromResources.startsWith("YOUR_", ignoreCase = true) &&
-      !fromResources.endsWith("_DEFAULT_VALUE", ignoreCase = true)
-  ) {
-    return fromResources
-  }
-  return "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com"
-}
+): String =
+  resolveCandidateWebClientIds(
+    buildConfigWebClientId = buildConfigWebClientId,
+    defaultWebClientIdRes = defaultWebClientIdRes,
+  ).firstOrNull() ?: FALLBACK_USER_WEB_CLIENT_ID
 
 internal fun buildGoogleIdOption(
   serverClientId: String,

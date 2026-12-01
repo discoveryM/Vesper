@@ -80,7 +80,6 @@ object VesperBackupManager {
       // Preferences
       val prefsObj = JSONObject()
         .put("hyperModeEnabled", hyperPrefs.hyperModeEnabled)
-        .put("callerIdGuardEnabled", hyperPrefs.callerIdGuardEnabled)
         .put("personalIntelEnabled", personalPrefs.enabled)
         .put("usePastChatHistory", personalPrefs.usePastChatHistory)
       rootObj.put("preferences", prefsObj)

@@ -22,7 +22,6 @@ import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -64,7 +63,6 @@ import com.example.ui.theme.hairlineBorder
 /**
  * Advanced Features Sheet inside Settings:
  * - Master Switch: "Enable Hyper Mode"
- * - Dedicated Toggle Card: "🛡️ Live Caller ID & Spam Guard" + Grant Permission + Simulate Incoming Unknown Call
  * - 4 Interactive Permission Cards (Phone Control, Message Reader, Background Execution, App & File Bridge)
  * - Restricted Settings Guide tip card with direct App Info launcher
  */
@@ -72,18 +70,12 @@ import com.example.ui.theme.hairlineBorder
 @Composable
 fun AdvancedFeaturesSheet(
   hyperModeEnabled: Boolean,
-  callerIdGuardEnabled: Boolean,
-  isCallScreeningPermissionActive: Boolean,
   isAccessibilityActive: Boolean,
   isNotificationAccessActive: Boolean,
   isBatteryUnrestrictedActive: Boolean,
   isAppFileBridgeActive: Boolean,
   virusTotalKey: String = "",
-  focusCallerIdSection: Boolean = false,
   onToggleHyperMode: (Boolean) -> Unit,
-  onToggleCallerIdGuard: (Boolean) -> Unit,
-  onGrantCallerIdPermission: () -> Unit,
-  onSimulateIncomingCall: () -> Unit,
   onEnableAppFileBridge: () -> Unit,
   onSaveVirusTotalKey: (String) -> Unit = {},
   onRunPhoneSecurityAudit: () -> Unit = {},
@@ -94,12 +86,6 @@ fun AdvancedFeaturesSheet(
   val scrollState = rememberScrollState()
   var virusTotalInput by remember(virusTotalKey) { mutableStateOf(virusTotalKey) }
   var virusTotalSavedNotice by remember { mutableStateOf(false) }
-
-  LaunchedEffect(focusCallerIdSection) {
-    if (focusCallerIdSection) {
-      scrollState.animateScrollTo(140)
-    }
-  }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -195,129 +181,6 @@ fun AdvancedFeaturesSheet(
               ),
             modifier = Modifier.testTag("hyper_mode_master_switch"),
           )
-        }
-      }
-
-      // Dedicated Toggle Card: 🛡️ Live Caller ID & Spam Guard
-      val callerIdEffectiveActive = callerIdGuardEnabled || isCallScreeningPermissionActive
-      val callerCardShape = RoundedCornerShape(18.dp)
-      Surface(
-        color = tokens.canvasBackground.copy(alpha = 0.65f),
-        shape = callerCardShape,
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .hairlineBorder(
-              callerCardShape,
-              when {
-                focusCallerIdSection -> Color(0xFF3B82F6)
-                callerIdEffectiveActive -> tokens.focusedBorder
-                else -> tokens.capsuleBorder
-              },
-              width = if (focusCallerIdSection) 1.5.dp else 1.dp,
-            )
-            .testTag("caller_id_settings_card"),
-      ) {
-        Column(
-          verticalArrangement = Arrangement.spacedBy(12.dp),
-          modifier = Modifier.fillMaxWidth().padding(16.dp),
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .clickable(role = Role.Switch) { onToggleCallerIdGuard(!callerIdGuardEnabled) },
-          ) {
-            Box(
-              contentAlignment = Alignment.Center,
-              modifier =
-                Modifier
-                  .size(40.dp)
-                  .clip(CircleShape)
-                  .background(tokens.userBubble),
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.Shield,
-                contentDescription = null,
-                tint =
-                  if (callerIdEffectiveActive) Color(0xFF3B82F6) else tokens.textSecondary,
-                modifier = Modifier.size(20.dp),
-              )
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Text(
-                text = stringResource(R.string.caller_id_card_title),
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.textPrimary,
-              )
-              Text(
-                text = stringResource(R.string.caller_id_card_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.textSecondary,
-              )
-            }
-            Switch(
-              checked = callerIdGuardEnabled,
-              onCheckedChange = onToggleCallerIdGuard,
-              colors =
-                SwitchDefaults.colors(
-                  checkedThumbColor = tokens.canvasBackground,
-                  checkedTrackColor = Color(0xFF3B82F6),
-                  uncheckedThumbColor = tokens.textSecondary,
-                  uncheckedTrackColor = tokens.userBubble,
-                ),
-              modifier = Modifier.testTag("caller_id_toggle_switch"),
-            )
-          }
-
-          Button(
-            onClick = onGrantCallerIdPermission,
-            shape = CircleShape,
-            colors =
-              ButtonDefaults.buttonColors(
-                containerColor = if (isCallScreeningPermissionActive) tokens.userBubble else tokens.textPrimary,
-                contentColor = if (isCallScreeningPermissionActive) tokens.textPrimary else tokens.canvasBackground,
-              ),
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("grant_caller_id_button"),
-          ) {
-            Text(
-              text = stringResource(R.string.caller_id_grant_permission),
-              style = MaterialTheme.typography.labelLarge,
-            )
-          }
-
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .minimumInteractiveComponentSize()
-                .clip(CircleShape)
-                .background(tokens.userBubble)
-                .hairlineBorder(CircleShape, tokens.capsuleBorder)
-                .clickable(role = Role.Button) {
-                  onDismiss()
-                  onSimulateIncomingCall()
-                }
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .testTag("simulate_incoming_call_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Outlined.PhoneInTalk,
-              contentDescription = null,
-              tint = tokens.accentSilverBlue,
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.size(8.dp))
-            Text(
-              text = stringResource(R.string.caller_id_simulate_call),
-              style = MaterialTheme.typography.labelMedium,
-              color = tokens.accentSilverBlue,
-            )
-          }
         }
       }
 

@@ -131,17 +131,6 @@
             </intent-filter>
         </service>
 
-        <!-- Play-Compliant Call Screening Service for Vesper Caller ID & 4-AI Spam Guard -->
-        <service
-            android:name=".hardware.VesperCallScreeningService"
-            android:exported="true"
-            android:label="@string/caller_id_service_label"
-            android:permission="android.permission.BIND_SCREENING_SERVICE">
-            <intent-filter>
-                <action android:name="android.telecom.CallScreeningService" />
-            </intent-filter>
-        </service>
-
     </application>
 
 </manifest>

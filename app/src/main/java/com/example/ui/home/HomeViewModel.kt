@@ -8,8 +8,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.BeastPerspectives
 import com.example.ai.BeastStepProgress
-import com.example.ai.CallerIdResearchEngine
-import com.example.ai.CallerIdResult
 import com.example.ai.DiagramChartParser
 import com.example.ai.FreeAiModel
 import com.example.ai.InteractiveQuizData
@@ -46,7 +44,6 @@ import com.example.files.GeneratedDeliverable
 import com.example.hardware.DeviceHealthDiagnostics
 import com.example.hardware.DeviceHealthSnapshot
 import com.example.hardware.NetworkConnectivityMonitor
-import com.example.hardware.VesperCallScreeningService
 import com.example.hardware.VesperNotificationListenerService
 import com.example.hardware.isNotificationAccessEnabled
 import com.example.resolver.AppResolutionResult
@@ -172,10 +169,6 @@ data class HomeUiState(
   val hasDismissedVolumePopupInSession: Boolean = false,
   val hyperModePrefs: HyperModePrefs = HyperModePrefs(),
   val showHyperBanner: Boolean = false,
-  val showCallerIdFirstTimeBanner: Boolean = false,
-  val isCallerIdLookingUp: Boolean = false,
-  val callerIdScanningNumber: String? = null,
-  val activeCallerIdResult: CallerIdResult? = null,
   val personalIntelligencePrefs: PersonalIntelligencePrefs = PersonalIntelligencePrefs(),
   val voiceLanguage: VoiceLanguageOption = VoiceLanguageOption.AUTO_DETECT,
   val isOnline: Boolean = true,
@@ -205,7 +198,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   private val resolver = SmartAppResolver(appContext, appVaultStore)
   private val hydrogenQuotaStore = HydrogenQuotaStore(appContext)
   private val researchEngine = MultiAiResearchEngine(keysStore, hydrogenQuotaStore)
-  private val callerIdEngine = CallerIdResearchEngine(researchEngine)
   private val securityShieldEngine = SecurityShieldEngine(keysStore, researchEngine)
   private val ttsManager = VesperTtsManager(appContext)
   private val connectivityMonitor = NetworkConnectivityMonitor(appContext)
@@ -233,10 +225,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
   private var activeRequestJob: Job? = null
-  private var callerIdJob: Job? = null
   private var copiedResetJob: Job? = null
-  private var simulatedNumberIndex = 0
-  private var hasEvaluatedInitialCallerBanner = false
   private var lastVoiceTranscript: String? = null
   private val pendingSavedFactsByMessageId = mutableMapOf<String, List<PersonalMemoryFact>>()
   private var isFlushingOfflineQueue = false
@@ -272,30 +261,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       hyperModeStore.prefsFlow.collect { prefs ->
         _uiState.update { state ->
-          val showFirstTimeCallerBanner =
-            if (!hasEvaluatedInitialCallerBanner) {
-              hasEvaluatedInitialCallerBanner = true
-              !prefs.callerIdGuardEnabled && !prefs.callerIdPromptDismissed
-            } else if (prefs.callerIdGuardEnabled || prefs.callerIdPromptDismissed) {
-              false
-            } else {
-              state.showCallerIdFirstTimeBanner
-            }
-          state.copy(
-            hyperModePrefs = prefs,
-            showCallerIdFirstTimeBanner = showFirstTimeCallerBanner,
-          )
-        }
-      }
-    }
-    viewModelScope.launch {
-      VesperCallScreeningService.incomingNumbers.collect { incomingNumber ->
-        if (_uiState.value.hyperModePrefs.callerIdGuardEnabled) {
-          lookupCallerNumber(
-            phoneNumber = incomingNumber,
-            isIncomingCall = true,
-            isSimulated = false,
-          )
+          state.copy(hyperModePrefs = prefs)
         }
       }
     }
@@ -586,10 +552,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val isQuizRequest = attachment == null && QuizParser.isQuizRequest(promptText)
 
     activeRequestJob?.cancel()
-    val detectedPhoneNumber =
-      if (attachment == null) CallerIdResearchEngine.extractPhoneNumber(promptText) else null
     val detectedUrl =
-      if (attachment == null && detectedPhoneNumber == null) {
+      if (attachment == null) {
         SecurityShieldEngine.extractFirstUrl(promptText)
       } else {
         null
@@ -597,7 +561,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val isApkScam = SecurityShieldEngine.isApkScamMention(promptText)
     val isPhoneSecurityAudit =
       attachment == null &&
-        detectedPhoneNumber == null &&
         detectedUrl == null &&
         PhoneSecurityAuditEngine.isPhoneSecurityAuditQuery(promptText)
     val shouldScanAttachedFile =
@@ -607,10 +570,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
       isCrossApp &&
         !state.hyperModePrefs.hyperModeEnabled &&
         !state.hyperModePrefs.hyperModePromptDismissed
-    val shouldShowCallerBanner =
-      detectedPhoneNumber != null &&
-        !state.hyperModePrefs.callerIdGuardEnabled &&
-        !state.hyperModePrefs.callerIdPromptDismissed
 
     _uiState.update {
       it.copy(
@@ -623,15 +582,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         isAssemblingResponse = false,
         liveSynthesisStatus =
           when {
-            detectedPhoneNumber != null -> "Running 4-AI Caller ID lookup…"
             detectedUrl != null -> "Scanning URL for phishing & redirects…"
             shouldScanAttachedFile -> "Computing local SHA-256 hash safely…"
             isPhoneSecurityAudit -> "Auditing installed apps & permissions…"
             else -> "Checking local workflows & apps…"
           },
         showHyperBanner = it.showHyperBanner || shouldShowHyper,
-        showCallerIdFirstTimeBanner =
-          it.showCallerIdFirstTimeBanner || shouldShowCallerBanner,
       )
     }
 
@@ -657,44 +613,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 category = ResponseCategory.SECURITY_SHIELD,
                 attributionTags = listOf("SECURITY SHIELD", "SHA-256", report.extension),
                 fileThreatReport = report,
-              ),
-          )
-          return@launch
-        }
-
-        // Vesper Caller ID & 4-AI Spam Guard: detect unknown phone numbers entered in chat
-        if (detectedPhoneNumber != null) {
-          _uiState.update {
-            it.copy(
-              isCallerIdLookingUp = true,
-              callerIdScanningNumber = detectedPhoneNumber,
-              activeCallerIdResult = null,
-            )
-          }
-          val result =
-            callerIdEngine.lookupNumber(
-              rawNumber = detectedPhoneNumber,
-              isIncomingCall = false,
-              isSimulated = false,
-            )
-          _uiState.update {
-            it.copy(
-              isCallerIdLookingUp = false,
-              callerIdScanningNumber = null,
-              activeCallerIdResult = result,
-            )
-          }
-          appendAssistantMessage(
-            threadId = threadId,
-            titleSeed = "Caller ID • $detectedPhoneNumber",
-            message =
-              ChatMessage(
-                id = UUID.randomUUID().toString(),
-                isUser = false,
-                text =
-                  "${result.entityName} (${result.phoneNumber})\n${result.regionCarrier} • ${result.associatedEmail}\n${result.spamReportSummary}",
-                category = ResponseCategory.RESEARCH,
-                attributionTags = listOf("CALLER ID", "4-AI SPAM GUARD"),
               ),
           )
           return@launch
@@ -1512,75 +1430,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showHyperBanner = false) }
       }
     }
-  }
-
-  fun toggleCallerIdGuard(enabled: Boolean) {
-    viewModelScope.launch {
-      hyperModeStore.setCallerIdGuardEnabled(enabled)
-      if (enabled) {
-        _uiState.update { it.copy(showCallerIdFirstTimeBanner = false) }
-      }
-    }
-  }
-
-  fun dismissCallerIdBannerForNow() {
-    _uiState.update { it.copy(showCallerIdFirstTimeBanner = false) }
-  }
-
-  fun dismissCallerIdBannerForever() {
-    _uiState.update { it.copy(showCallerIdFirstTimeBanner = false) }
-    viewModelScope.launch {
-      hyperModeStore.setCallerIdPromptDismissed(true)
-    }
-  }
-
-  fun dismissCallerIdCard() {
-    callerIdJob?.cancel()
-    _uiState.update {
-      it.copy(
-        isCallerIdLookingUp = false,
-        callerIdScanningNumber = null,
-        activeCallerIdResult = null,
-      )
-    }
-  }
-
-  fun simulateIncomingUnknownCall() {
-    val testNumbers = CallerIdResearchEngine.SIMULATED_TEST_NUMBERS
-    val number = testNumbers[simulatedNumberIndex % testNumbers.size]
-    simulatedNumberIndex += 1
-    lookupCallerNumber(phoneNumber = number, isIncomingCall = true, isSimulated = true)
-  }
-
-  private fun lookupCallerNumber(
-    phoneNumber: String,
-    isIncomingCall: Boolean,
-    isSimulated: Boolean,
-  ) {
-    callerIdJob?.cancel()
-    callerIdJob =
-      viewModelScope.launch {
-        _uiState.update {
-          it.copy(
-            isCallerIdLookingUp = true,
-            callerIdScanningNumber = phoneNumber,
-            activeCallerIdResult = null,
-          )
-        }
-        val result =
-          callerIdEngine.lookupNumber(
-            rawNumber = phoneNumber,
-            isIncomingCall = isIncomingCall,
-            isSimulated = isSimulated,
-          )
-        _uiState.update {
-          it.copy(
-            isCallerIdLookingUp = false,
-            callerIdScanningNumber = null,
-            activeCallerIdResult = result,
-          )
-        }
-      }
   }
 
   fun enableAppFileBridge() {

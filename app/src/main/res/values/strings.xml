@@ -170,26 +170,6 @@
     <string name="deliverable_action_whatsapp">WhatsApp</string>
     <string name="deliverable_open_failed">No compatible viewer app found on this device.</string>
 
-    <!-- Vesper Caller ID & 4-AI Spam Guard -->
-    <string name="caller_id_service_label">Vesper Caller ID &amp; Spam Guard</string>
-    <string name="caller_id_banner_message">Enable Vesper Caller ID &amp; Spam Guard to identify unknown numbers with 4-AI Deep Research.</string>
-    <string name="caller_id_banner_enable_now">Enable Now</string>
-    <string name="caller_id_banner_later">Later</string>
-    <string name="caller_id_banner_later_hint">You can turn this on anytime in Menu -> Settings -> Advanced Features.</string>
-
-    <string name="caller_id_card_title">Live Caller ID &amp; Spam Guard</string>
-    <string name="caller_id_card_subtitle">4-AI Deep Research pop-up banner for unknown calls &amp; numbers</string>
-    <string name="caller_id_grant_permission">Grant Caller ID Permission</string>
-    <string name="caller_id_simulate_call">Simulate Incoming Unknown Call</string>
-
-    <string name="caller_id_scanning">Analyzing number…</string>
-    <string name="caller_id_pill_safe">Safe</string>
-    <string name="caller_id_pill_official">Official</string>
-    <string name="caller_id_pill_spam">Hyper Spam</string>
-    <string name="caller_id_no_email_linked">No email linked</string>
-    <string name="cd_close_caller_id">Close Caller ID banner</string>
-    <string name="cd_verified_official">Verified official entity</string>
-
     <!-- About Vesper, AI Accuracy Footer & Medical Safety Notice -->
     <string name="settings_about_title">Vesper</string>
     <string name="settings_about_version">Version 1.0.0</string>

@@ -2,11 +2,13 @@ package com.example
 
 import com.example.ai.BeastPerspectives
 import com.example.ai.BeastStepProgress
-import com.example.ai.CallerIdResearchEngine
 import com.example.ai.FreeAiModel
 import com.example.ai.MultiAiResearchEngine
 import com.example.ai.PersonalMemoryExtractor
+import com.example.ai.isFatalAuthOrConfigErrorMessage
+import com.example.ai.isRateLimitOrQuotaErrorMessage
 import com.example.data.FreeAiKeys
+import com.example.resolver.SmartAppResolver
 import com.example.data.HyperModePrefs
 import com.example.data.PersonalIntelligencePrefs
 import com.example.data.PersonalMemoryFact
@@ -16,6 +18,8 @@ import com.example.hardware.LocalNotificationMessage
 import com.example.security.PhoneSecurityAuditEngine
 import com.example.security.SecurityShieldEngine
 import com.example.ui.auth.UserProfile
+import com.example.ui.auth.resolveCandidateWebClientIds
+import com.example.ui.auth.resolveGoogleWebClientId
 import com.example.ui.home.ChatMessage
 import com.example.ui.home.ComplaintSubmitter
 import com.example.ui.home.ConversationThread
@@ -135,17 +139,29 @@ class ExampleUnitTest {
     assertFalse(defaults.hyperModeEnabled)
     assertFalse(defaults.hyperModePromptDismissed)
     assertTrue(defaults.appFileBridgeEnabled)
-    assertFalse(defaults.callerIdGuardEnabled)
-    assertFalse(defaults.callerIdPromptDismissed)
   }
 
   @Test
-  fun callerIdExtractsPhoneNumbersWithoutFalsePositives() {
-    assertEquals("+1 800-935-9935", CallerIdResearchEngine.extractPhoneNumber("+1 800-935-9935"))
-    assertEquals("+91 98765 43210", CallerIdResearchEngine.extractPhoneNumber("Who called from +91 98765 43210"))
-    assertEquals("(415) 555-0148", CallerIdResearchEngine.extractPhoneNumber("(415) 555-0148"))
-    assertNull(CallerIdResearchEngine.extractPhoneNumber("Compare Rust vs Zig in 2026-11-28"))
-    assertNull(CallerIdResearchEngine.extractPhoneNumber("What is 2 + 2?"))
+  fun smartAppResolverSkipsConversationalPromptsAndGreetings() {
+    assertFalse(SmartAppResolver.shouldAttemptAppResolution("Hi", hasAttachment = false))
+    assertFalse(SmartAppResolver.shouldAttemptAppResolution("Yo", hasAttachment = false))
+    assertFalse(SmartAppResolver.shouldAttemptAppResolution("What's your name", hasAttachment = false))
+    assertFalse(SmartAppResolver.shouldAttemptAppResolution("How are you doing?", hasAttachment = false))
+    assertTrue(SmartAppResolver.shouldAttemptAppResolution("WhatsApp", hasAttachment = false))
+    assertTrue(SmartAppResolver.shouldAttemptAppResolution("Open Game Center", hasAttachment = false))
+    assertTrue(SmartAppResolver.shouldAttemptAppResolution("launch spotfy", hasAttachment = false))
+    assertTrue(SmartAppResolver.shouldAttemptAppResolution("What's this?", hasAttachment = true))
+  }
+
+  @Test
+  fun geminiErrorClassifiersAllow400And503FailoverWhileBlocking401And403() {
+    assertFalse(isFatalAuthOrConfigErrorMessage("Gemini HTTP 400: Request contains an invalid argument."))
+    assertFalse(isFatalAuthOrConfigErrorMessage("Gemini HTTP 503: This model is currently experiencing high demand."))
+    assertFalse(isFatalAuthOrConfigErrorMessage("Gemini HTTP 429: RESOURCE_EXHAUSTED"))
+    assertTrue(isFatalAuthOrConfigErrorMessage("Gemini HTTP 401: Unauthorized"))
+    assertTrue(isFatalAuthOrConfigErrorMessage("Gemini HTTP 403: API_KEY_INVALID"))
+    assertTrue(isRateLimitOrQuotaErrorMessage("Gemini HTTP 429: You exceeded your current quota"))
+    assertTrue(isRateLimitOrQuotaErrorMessage("RESOURCE_EXHAUSTED"))
   }
 
   @Test
@@ -275,16 +291,6 @@ class ExampleUnitTest {
         attachmentMime = "image/png",
       )
     assertEquals(4, withImage.parts.size)
-  }
-
-  @Test
-  fun callerIdCompactSpamReportEnforces45CharLimit() {
-    assertEquals("0 spam reports", CallerIdResearchEngine.compactSpamReport("0 spam reports"))
-    val longSummary =
-      "Reported 38 times for aggressive telemarketing, loan offers, and phishing attempts"
-    val compacted = CallerIdResearchEngine.compactSpamReport(longSummary)
-    assertTrue(compacted.length <= CallerIdResearchEngine.MAX_SPAM_REPORT_CHARS)
-    assertTrue(compacted.endsWith("…"))
   }
 
   @Test
@@ -431,5 +437,35 @@ class ExampleUnitTest {
         uid = "ignored_uid",
       )
     assertEquals("guest", guest.accountKey)
+  }
+
+  @Test
+  fun resolveCandidateWebClientIdsPrioritizesBuildConfigThenUserClientThenResource() {
+    val userClientId = "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com"
+    val resClientId = "129269057589-r1cgsnh5pemro34u922bd841c2o3a202.apps.googleusercontent.com"
+
+    assertEquals(
+      listOf(userClientId, resClientId),
+      resolveCandidateWebClientIds(
+        buildConfigWebClientId = "YOUR_GOOGLE_WEB_CLIENT_ID",
+        defaultWebClientIdRes = resClientId,
+      ),
+    )
+    assertEquals(
+      userClientId,
+      resolveGoogleWebClientId(
+        buildConfigWebClientId = "YOUR_GOOGLE_WEB_CLIENT_ID",
+        defaultWebClientIdRes = resClientId,
+      ),
+    )
+
+    val customBuildConfig = "999999999999-custom.apps.googleusercontent.com"
+    assertEquals(
+      listOf(customBuildConfig, userClientId, resClientId),
+      resolveCandidateWebClientIds(
+        buildConfigWebClientId = customBuildConfig,
+        defaultWebClientIdRes = resClientId,
+      ),
+    )
   }
 }

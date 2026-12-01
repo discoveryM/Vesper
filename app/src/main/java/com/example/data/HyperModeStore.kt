@@ -18,8 +18,6 @@ data class HyperModePrefs(
   val hyperModeEnabled: Boolean = false,
   val hyperModePromptDismissed: Boolean = false,
   val appFileBridgeEnabled: Boolean = true,
-  val callerIdGuardEnabled: Boolean = false,
-  val callerIdPromptDismissed: Boolean = false,
   val hardwareQuickTriggerEnabled: Boolean = false,
 )
 
@@ -31,8 +29,6 @@ class HyperModeStore(private val context: Context) {
         hyperModeEnabled = prefs[KEY_HYPER_ENABLED] ?: false,
         hyperModePromptDismissed = prefs[KEY_HYPER_PROMPT_DISMISSED] ?: false,
         appFileBridgeEnabled = prefs[KEY_APP_FILE_BRIDGE] ?: true,
-        callerIdGuardEnabled = prefs[KEY_CALLER_ID_ENABLED] ?: false,
-        callerIdPromptDismissed = prefs[KEY_CALLER_ID_DISMISSED] ?: false,
         hardwareQuickTriggerEnabled = prefs[KEY_HARDWARE_QUICK_TRIGGER] ?: false,
       )
     }
@@ -55,18 +51,6 @@ class HyperModeStore(private val context: Context) {
     }
   }
 
-  suspend fun setCallerIdGuardEnabled(enabled: Boolean) {
-    context.hyperModeDataStore.edit { prefs ->
-      prefs[KEY_CALLER_ID_ENABLED] = enabled
-    }
-  }
-
-  suspend fun setCallerIdPromptDismissed(dismissed: Boolean) {
-    context.hyperModeDataStore.edit { prefs ->
-      prefs[KEY_CALLER_ID_DISMISSED] = dismissed
-    }
-  }
-
   suspend fun setHardwareQuickTriggerEnabled(enabled: Boolean) {
     context.getSharedPreferences(HW_SHARED_PREFS, Context.MODE_PRIVATE)
       .edit()
@@ -84,8 +68,6 @@ class HyperModeStore(private val context: Context) {
     private val KEY_HYPER_ENABLED = booleanPreferencesKey("hyper_mode_enabled")
     private val KEY_HYPER_PROMPT_DISMISSED = booleanPreferencesKey("hyper_mode_prompt_dismissed")
     private val KEY_APP_FILE_BRIDGE = booleanPreferencesKey("app_file_bridge_enabled")
-    private val KEY_CALLER_ID_ENABLED = booleanPreferencesKey("caller_id_guard_enabled")
-    private val KEY_CALLER_ID_DISMISSED = booleanPreferencesKey("caller_id_prompt_dismissed")
     private val KEY_HARDWARE_QUICK_TRIGGER = booleanPreferencesKey("hardware_quick_trigger_enabled")
   }
 }

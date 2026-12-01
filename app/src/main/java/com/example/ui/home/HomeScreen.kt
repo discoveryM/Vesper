@@ -167,9 +167,7 @@ import com.example.automation.AutomationProgressState
 import com.example.automation.VesperAutomationEngine
 import com.example.files.BossFileGenerator
 import com.example.files.GeneratedDeliverable
-import com.example.hardware.createCallScreeningPermissionIntent
 import com.example.hardware.isBatteryUnrestricted
-import com.example.hardware.isCallScreeningRoleHeld
 import com.example.hardware.isNotificationAccessEnabled
 import com.example.hardware.isVesperAccessibilityEnabled
 import com.example.resolver.AttachmentFile
@@ -215,16 +213,12 @@ fun HomeScreen(
   var inspectingSavedMemoryMessage by remember { mutableStateOf<ChatMessage?>(null) }
   var showAdvancedFeaturesSheet by remember { mutableStateOf(false) }
   var showHelpSupportSheet by remember { mutableStateOf(false) }
-  var focusCallerIdInAdvanced by remember { mutableStateOf(false) }
   var isAccessibilityActive by remember { mutableStateOf(isVesperAccessibilityEnabled(context)) }
   var isNotificationAccessActive by remember {
     mutableStateOf(isNotificationAccessEnabled(context))
   }
   var isBatteryUnrestrictedActive by remember {
     mutableStateOf(isBatteryUnrestricted(context))
-  }
-  var isCallScreeningActive by remember {
-    mutableStateOf(isCallScreeningRoleHeld(context))
   }
   var showVolumeShortcutPopup by remember {
     mutableStateOf(!isAccessibilityActive && !uiState.hasDismissedVolumePopupInSession)
@@ -242,7 +236,6 @@ fun HomeScreen(
         isAccessibilityActive = nowEnabled
         isNotificationAccessActive = isNotificationAccessEnabled(context)
         isBatteryUnrestrictedActive = isBatteryUnrestricted(context)
-        isCallScreeningActive = isCallScreeningRoleHeld(context)
         if (nowEnabled && (justEnabled || showVolumeShortcutPopup)) {
           showVolumeShortcutPopup = false
           coroutineScope.launch {
@@ -292,12 +285,7 @@ fun HomeScreen(
     )
   }
 
-  // Real Attachment & Role Launchers (Camera, Photo Picker Gallery, Document, Call Screening Role)
-  val callScreeningRoleLauncher =
-    rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-      isCallScreeningActive = isCallScreeningRoleHeld(context)
-      viewModel.toggleCallerIdGuard(true)
-    }
+  // Real Attachment Launchers (Camera, Photo Picker Gallery, Document)
   val cameraLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
       if (bitmap != null) viewModel.onCameraBitmapCaptured(bitmap)
@@ -601,37 +589,6 @@ fun HomeScreen(
           modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
         )
 
-        // First-Time Caller ID & Spam Guard Slide-Down Banner
-        CallerIdFirstTimeBanner(
-          visible =
-            uiState.showCallerIdFirstTimeBanner &&
-              !uiState.showHyperBanner &&
-              !uiState.isCallerIdLookingUp &&
-              uiState.activeCallerIdResult == null,
-          onEnableNow = {
-            viewModel.dismissCallerIdBannerForNow()
-            isAccessibilityActive = isVesperAccessibilityEnabled(context)
-            isNotificationAccessActive = isNotificationAccessEnabled(context)
-            isBatteryUnrestrictedActive = isBatteryUnrestricted(context)
-            isCallScreeningActive = isCallScreeningRoleHeld(context)
-            focusCallerIdInAdvanced = true
-            showAdvancedFeaturesSheet = true
-          },
-          onLater = {
-            viewModel.dismissCallerIdBannerForever()
-            coroutineScope.launch {
-              snackbarHostState.showSnackbar(
-                message = context.getString(R.string.caller_id_banner_later_hint),
-                duration = SnackbarDuration.Long,
-              )
-            }
-          },
-          modifier =
-            Modifier
-              .align(Alignment.TopCenter)
-              .padding(top = if (showPrivacyCard) 54.dp else 8.dp),
-        )
-
         // Top Slide-Down Hyper Mode Notification Banner
         HyperModeTopBanner(
           visible = uiState.showHyperBanner,
@@ -640,8 +597,6 @@ fun HomeScreen(
             isAccessibilityActive = isVesperAccessibilityEnabled(context)
             isNotificationAccessActive = isNotificationAccessEnabled(context)
             isBatteryUnrestrictedActive = isBatteryUnrestricted(context)
-            isCallScreeningActive = isCallScreeningRoleHeld(context)
-            focusCallerIdInAdvanced = false
             showAdvancedFeaturesSheet = true
           },
           onLater = {
@@ -659,18 +614,6 @@ fun HomeScreen(
               .padding(top = if (showPrivacyCard) 54.dp else 8.dp),
         )
 
-        // Sleek Truecaller-Style Glassmorphic Caller ID Banner
-        CallerIdFloatingCard(
-          isLoading = uiState.isCallerIdLookingUp,
-          scanningNumber = uiState.callerIdScanningNumber,
-          result = uiState.activeCallerIdResult,
-          onDismiss = viewModel::dismissCallerIdCard,
-          modifier =
-            Modifier
-              .align(Alignment.TopCenter)
-              .padding(top = if (showPrivacyCard || uiState.showHyperBanner) 60.dp else 10.dp),
-        )
-
         // Phase 5: Minimalist Live Automation Progress Pill
         AutomationProgressPill(
           progress = uiState.automationProgress,
@@ -681,8 +624,7 @@ fun HomeScreen(
               .padding(
                 top =
                   when {
-                    uiState.isCallerIdLookingUp || uiState.activeCallerIdResult != null -> 132.dp
-                    uiState.showHyperBanner || uiState.showCallerIdFirstTimeBanner -> 124.dp
+                    uiState.showHyperBanner -> 124.dp
                     showPrivacyCard -> 54.dp
                     else -> 8.dp
                   },
@@ -799,8 +741,6 @@ fun HomeScreen(
         isAccessibilityActive = isVesperAccessibilityEnabled(context)
         isNotificationAccessActive = isNotificationAccessEnabled(context)
         isBatteryUnrestrictedActive = isBatteryUnrestricted(context)
-        isCallScreeningActive = isCallScreeningRoleHeld(context)
-        focusCallerIdInAdvanced = false
         showAdvancedFeaturesSheet = true
       },
       onOpenVolumeShortcutPopup = { showVolumeShortcutPopup = true },
@@ -849,32 +789,18 @@ fun HomeScreen(
   if (showAdvancedFeaturesSheet) {
     AdvancedFeaturesSheet(
       hyperModeEnabled = uiState.hyperModePrefs.hyperModeEnabled,
-      callerIdGuardEnabled = uiState.hyperModePrefs.callerIdGuardEnabled,
-      isCallScreeningPermissionActive = isCallScreeningActive,
       isAccessibilityActive = isAccessibilityActive,
       isNotificationAccessActive = isNotificationAccessActive,
       isBatteryUnrestrictedActive = isBatteryUnrestrictedActive,
       isAppFileBridgeActive = uiState.hyperModePrefs.appFileBridgeEnabled,
       virusTotalKey = uiState.freeAiKeys.virusTotalKey,
-      focusCallerIdSection = focusCallerIdInAdvanced,
       onToggleHyperMode = viewModel::toggleHyperMode,
-      onToggleCallerIdGuard = viewModel::toggleCallerIdGuard,
-      onGrantCallerIdPermission = {
-        viewModel.toggleCallerIdGuard(true)
-        runCatching {
-          callScreeningRoleLauncher.launch(createCallScreeningPermissionIntent(context))
-        }
-      },
-      onSimulateIncomingCall = viewModel::simulateIncomingUnknownCall,
       onEnableAppFileBridge = viewModel::enableAppFileBridge,
       onSaveVirusTotalKey = viewModel::saveVirusTotalKey,
       onRunPhoneSecurityAudit = {
         viewModel.submitCommand(overrideText = "Do a full security scan of my phone")
       },
-      onDismiss = {
-        focusCallerIdInAdvanced = false
-        showAdvancedFeaturesSheet = false
-      },
+      onDismiss = { showAdvancedFeaturesSheet = false },
     )
   }
 
@@ -963,7 +889,12 @@ private fun VesperTopBar(
         )
         Text(
           text = if (isBeast) "⚡ ${selectedModel.pillLabel} ($hydrogenRemainingRequests/20)" else selectedModel.pillLabel,
-          style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
+          style =
+            if (isBeast) {
+              MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, letterSpacing = (-0.2).sp)
+            } else {
+              MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp)
+            },
           color = tokens.textPrimary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -985,7 +916,7 @@ private fun VesperTopBar(
         shape = RoundedCornerShape(18.dp),
         modifier =
           Modifier
-            .width(320.dp)
+            .widthIn(min = 280.dp, max = 336.dp)
             .hairlineBorder(RoundedCornerShape(18.dp), tokens.capsuleBorder),
       ) {
         FreeAiModel.entries.forEach { model ->
@@ -1001,12 +932,17 @@ private fun VesperTopBar(
               }
             },
             enabled = !isRateLimited,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             modifier = Modifier.testTag("model_option_${model.name.lowercase()}"),
             text = {
-              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.fillMaxWidth(),
                 ) {
                   Text(
                     text = model.displayName,
@@ -1018,12 +954,15 @@ private fun VesperTopBar(
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                   )
                   if (isRateLimited) {
                     Text(
                       text = "Limit Reached",
                       style = MaterialTheme.typography.labelSmall,
                       color = tokens.errorText,
+                      maxLines = 1,
+                      softWrap = false,
                       modifier =
                         Modifier
                           .clip(CircleShape)
@@ -1035,6 +974,8 @@ private fun VesperTopBar(
                       text = if (hydrogenRemainingRequests > 0) "⚡ $hydrogenRemainingRequests/20" else "⚡ 0/20 Limit",
                       style = MaterialTheme.typography.labelSmall,
                       color = if (hydrogenRemainingRequests > 0) tokens.accentSilverBlue else tokens.errorText,
+                      maxLines = 1,
+                      softWrap = false,
                       modifier =
                         Modifier
                           .clip(CircleShape)
@@ -2072,25 +2013,34 @@ private fun BeastResearchProgressCard(
     ) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+          modifier = Modifier.weight(1f),
+        ) {
           Text(
-            text = "Deep Research with Gemini 4 Hydrogen",
+            text = "Deep Research • Gemini 4 Hydrogen",
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             color = tokens.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
           Text(
             text = if (isFasterMode) "Speed Mode • Thinking: Low" else "Deep Reasoning • Thinking: High",
             style = MaterialTheme.typography.bodySmall,
             color = tokens.accentSilverBlue,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
         Text(
           text = if (remainingQuota > 0) "⚡ $remainingQuota/20 left" else "⚡ 0/20 Limit",
           style = MaterialTheme.typography.labelSmall,
           color = if (remainingQuota > 0) tokens.accentSilverBlue else tokens.errorText,
+          maxLines = 1,
+          softWrap = false,
           modifier =
             Modifier
               .clip(CircleShape)
@@ -2188,62 +2138,86 @@ private fun DeepResearchModeControlBar(
         .hairlineBorder(cardShape, tokens.focusedBorder)
         .testTag("deep_research_control_bar"),
   ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
+    Column(
+      verticalArrangement = Arrangement.spacedBy(8.dp),
       modifier =
         Modifier
           .fillMaxWidth()
-          .padding(horizontal = 14.dp, vertical = 8.dp),
+          .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier =
-          Modifier
-            .clip(CircleShape)
-            .background(if (remainingQuota > 0) tokens.userBubble else tokens.errorSurface)
-            .hairlineBorder(
-              CircleShape,
-              if (remainingQuota > 0) tokens.hairlineBorder else tokens.errorBorder,
-            )
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-            .testTag("hydrogen_quota_badge"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
       ) {
-        Box(
+        Text(
+          text = "Deep Research • Gemini 4 Hydrogen",
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = tokens.textPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
           modifier =
             Modifier
-              .size(6.dp)
               .clip(CircleShape)
-              .background(if (remainingQuota > 0) tokens.statusGreen else tokens.errorText),
-        )
-        Text(
-          text = if (remainingQuota > 0) "⚡ $remainingQuota/20 left today" else "⚡ 0/20 left — Limit Reached",
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-          color = if (remainingQuota > 0) tokens.textPrimary else tokens.errorText,
-        )
+              .background(if (remainingQuota > 0) tokens.userBubble else tokens.errorSurface)
+              .hairlineBorder(
+                CircleShape,
+                if (remainingQuota > 0) tokens.hairlineBorder else tokens.errorBorder,
+              )
+              .padding(horizontal = 10.dp, vertical = 4.dp)
+              .testTag("hydrogen_quota_badge"),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(if (remainingQuota > 0) tokens.statusGreen else tokens.errorText),
+          )
+          Text(
+            text = if (remainingQuota > 0) "⚡ $remainingQuota/20 left today" else "⚡ 0/20 left — Limit Reached",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = if (remainingQuota > 0) tokens.textPrimary else tokens.errorText,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
       }
 
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier =
           Modifier
-            .clip(CircleShape)
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Switch) { onToggleFasterMode(!isFasterMode) }
-            .padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+            .padding(vertical = 2.dp)
             .testTag("faster_hydrogen_toggle_row"),
       ) {
-        Column(horizontalAlignment = Alignment.End) {
+        Column(
+          verticalArrangement = Arrangement.spacedBy(1.dp),
+          modifier = Modifier.weight(1f),
+        ) {
           Text(
             text = "Faster with Gemini 4 Hydrogen",
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = if (isFasterMode) tokens.accentSilverBlue else tokens.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
           Text(
             text = if (isFasterMode) "Thinking: Low (fast answers)" else "Thinking: High (deep reasoning)",
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+            style = MaterialTheme.typography.bodySmall,
             color = tokens.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
         Switch(
@@ -2256,7 +2230,7 @@ private fun DeepResearchModeControlBar(
               uncheckedThumbColor = tokens.textSecondary,
               uncheckedTrackColor = tokens.canvasBackground,
             ),
-          modifier = Modifier.scale(0.8f).testTag("faster_hydrogen_switch"),
+          modifier = Modifier.testTag("faster_hydrogen_switch"),
         )
       }
     }

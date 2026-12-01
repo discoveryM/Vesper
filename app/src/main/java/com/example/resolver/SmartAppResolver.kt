@@ -60,41 +60,66 @@ class SmartAppResolver(
 ) {
   private val pm: PackageManager = context.packageManager
 
-  suspend fun loadAllLaunchableAppsForVault(): List<InstalledAppInfo> =
-    withContext(Dispatchers.IO) {
+  @Volatile private var cachedApps: List<InstalledAppInfo>? = null
+  @Volatile private var cachedAppsTimestampMs: Long = 0L
+
+  suspend fun loadAllLaunchableAppsForVault(includeIcons: Boolean = true): List<InstalledAppInfo> {
+    if (!includeIcons) {
+      val now = System.currentTimeMillis()
+      val snapshot = cachedApps
+      if (snapshot != null && now - cachedAppsTimestampMs < APP_CACHE_TTL_MS) {
+        return snapshot
+      }
+    }
+    return withContext(Dispatchers.IO) {
       val launcherIntent =
         Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
       val resolveList = pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
-      resolveList
-        .mapNotNull { info ->
-          val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
-          if (pkg == context.packageName) return@mapNotNull null
-          val appInfo = info.activityInfo.applicationInfo
-          val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-          val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
-          if (label.isEmpty()) return@mapNotNull null
-          InstalledAppInfo(
-            packageName = pkg,
-            label = label,
-            icon = info.loadIcon(pm)?.toImageBitmap(),
-            isSystemApp = isSystem,
-          )
-        }
-        .distinctBy { it.packageName }
-        .sortedWith(compareBy<InstalledAppInfo> { it.isSystemApp }.thenBy { it.label.lowercase() })
+      val apps =
+        resolveList
+          .mapNotNull { info ->
+            val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+            if (pkg == context.packageName) return@mapNotNull null
+            val appInfo = info.activityInfo.applicationInfo
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
+            if (label.isEmpty()) return@mapNotNull null
+            InstalledAppInfo(
+              packageName = pkg,
+              label = label,
+              icon = if (includeIcons) info.loadIcon(pm)?.toImageBitmap() else null,
+              isSystemApp = isSystem,
+            )
+          }
+          .distinctBy { it.packageName }
+          .sortedWith(compareBy<InstalledAppInfo> { it.isSystemApp }.thenBy { it.label.lowercase() })
+      if (!includeIcons) {
+        cachedApps = apps
+        cachedAppsTimestampMs = System.currentTimeMillis()
+      }
+      apps
     }
+  }
 
   suspend fun resolveAndExecute(
     commandText: String,
     attachment: AttachmentFile?,
-  ): AppResolutionResult =
-    withContext(Dispatchers.Default) {
+  ): AppResolutionResult {
+    if (!shouldAttemptAppResolution(commandText, attachment != null)) {
+      return AppResolutionResult.NotAnAppIntent
+    }
+    return withContext(Dispatchers.Default) {
       val disabledPackages = appVaultStore.getDisabledPackages()
       val allowedApps =
-        loadAllLaunchableAppsForVault().filterNot { it.packageName in disabledPackages }
+        loadAllLaunchableAppsForVault(includeIcons = false).filterNot { it.packageName in disabledPackages }
 
-      // Step A: Natural App Name & Fuzzy Matching
-      val explicitMatch = findBestAppNameMatch(commandText, allowedApps)
+      // Step A: Natural App Name & Explicit-Verb Fuzzy Matching
+      val explicitMatch =
+        findBestAppNameMatch(
+          command = commandText,
+          apps = allowedApps,
+          allowFuzzy = attachment != null || isExplicitAppActionCommand(commandText),
+        )
       if (explicitMatch != null) {
         val action = inferIntentAction(commandText, attachment)
         val launched = executeHandoff(explicitMatch, action, attachment, commandText)
@@ -139,18 +164,27 @@ class SmartAppResolver(
             }
           }
 
+          val topCandidatesWithIcons =
+            withContext(Dispatchers.IO) {
+              candidates.take(8).map { candidate ->
+                val iconBitmap = runCatching { pm.getApplicationIcon(candidate.packageName).toImageBitmap() }.getOrNull()
+                candidate.copy(icon = iconBitmap)
+              }
+            }
+
           return@withContext AppResolutionResult.ChooseApp(
             taskKey = inferredTask.taskKey,
             intentAction = inferredTask.intentAction,
             attachment = attachment,
             commandText = commandText,
-            candidates = candidates.take(8),
+            candidates = topCandidatesWithIcons,
           )
         }
       }
 
       AppResolutionResult.NotAnAppIntent
     }
+  }
 
   suspend fun launchChosenApp(
     app: InstalledAppInfo,
@@ -222,27 +256,38 @@ class SmartAppResolver(
   private fun findBestAppNameMatch(
     command: String,
     apps: List<InstalledAppInfo>,
+    allowFuzzy: Boolean,
   ): InstalledAppInfo? {
-    val cleanCommand = command.lowercase().replace(Regex("[^a-z0-9 ]"), " ").trim()
+    val cleanCommand = command.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
     if (cleanCommand.isBlank()) return null
-    val commandWords = cleanCommand.split(Regex("\\s+")).filter { it.length >= 3 }
 
-    // 1. Exact phrase / substring match on app label (prefer longer, more specific app names)
+    // 1. Exact phrase match on app label (prefer longer, more specific app names)
     val exactMatches =
       apps
         .filter { app ->
-          val labelNorm = app.label.lowercase().replace(Regex("[^a-z0-9 ]"), " ").trim()
+          val labelNorm = app.label.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
           labelNorm.length >= 3 &&
-            (cleanCommand.contains(" $labelNorm ") ||
-              cleanCommand.startsWith("$labelNorm ") ||
-              cleanCommand.endsWith(" $labelNorm") ||
-              cleanCommand == labelNorm)
+            if (allowFuzzy) {
+              cleanCommand.contains(" $labelNorm ") ||
+                cleanCommand.startsWith("$labelNorm ") ||
+                cleanCommand.endsWith(" $labelNorm") ||
+                cleanCommand == labelNorm
+            } else {
+              cleanCommand == labelNorm
+            }
         }
         .sortedByDescending { it.label.length }
 
     if (exactMatches.isNotEmpty()) return exactMatches.first()
+    if (!allowFuzzy) return null
 
-    // 2. Fuzzy typo tolerance against app label tokens
+    // 2. Fuzzy typo tolerance only when the user explicitly issued an app-action verb
+    val commandWords =
+      cleanCommand
+        .split(' ')
+        .filter { it.length >= 4 && it !in NON_APP_STOP_WORDS }
+    if (commandWords.isEmpty()) return null
+
     var bestMatch: InstalledAppInfo? = null
     var bestScore = Int.MAX_VALUE
 
@@ -252,8 +297,8 @@ class SmartAppResolver(
       for (token in labelTokens) {
         if (token.length < 4) continue
         for (word in commandWords) {
-          if (word.length < 4) continue
           val maxAllowed = if (token.length >= 6) 2 else 1
+          if (word.first() != token.first() && token.length < 6) continue
           val dist = levenshtein(word, token)
           if (dist <= maxAllowed && dist < bestScore) {
             bestScore = dist
@@ -409,6 +454,42 @@ class SmartAppResolver(
   }
 
   companion object {
+    private const val APP_CACHE_TTL_MS = 60_000L
+
+    private val APP_ACTION_VERB_REGEX =
+      Regex(
+        "\\b(open|launch|start|run|go to|switch to|switch|play|send|share|message|dm|email|mail|edit|crop|filter|retouch|enhance|view|read|compress|use)\\b",
+        RegexOption.IGNORE_CASE,
+      )
+
+    private val CONVERSATIONAL_START_REGEX =
+      Regex(
+        "^(hi|hello|hey|yo|hola|namaste|good morning|good afternoon|good evening|good night|what|whats|what's|who|whose|why|how|when|where|which|explain|tell me|define|summarize|compare|translate|solve|calculate|can you|could you|would you|do you|are you|is there|thanks|thank you)\\b",
+        RegexOption.IGNORE_CASE,
+      )
+
+    private val NON_APP_STOP_WORDS =
+      setOf(
+        "open", "launch", "start", "switch", "play", "send", "share", "message", "email", "mail",
+        "edit", "crop", "filter", "view", "read", "what", "whats", "your", "name", "this", "that",
+        "with", "from", "about", "into", "some", "more", "time", "date", "work", "home", "file",
+        "text", "chat", "code", "make", "take", "help", "please", "could", "would",
+      )
+
+    fun isExplicitAppActionCommand(commandText: String): Boolean {
+      return APP_ACTION_VERB_REGEX.containsMatchIn(commandText.trim())
+    }
+
+    fun shouldAttemptAppResolution(commandText: String, hasAttachment: Boolean): Boolean {
+      if (hasAttachment) return true
+      val trimmed = commandText.trim()
+      if (trimmed.isEmpty()) return false
+      if (isExplicitAppActionCommand(trimmed)) return true
+      if (CONVERSATIONAL_START_REGEX.containsMatchIn(trimmed)) return false
+      val wordCount = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }.size
+      return wordCount <= 3
+    }
+
     fun saveBitmapForHandoff(context: Context, bitmap: Bitmap): AttachmentFile? {
       return runCatching {
         val dir = File(context.cacheDir, "vesper_captures").apply { mkdirs() }
