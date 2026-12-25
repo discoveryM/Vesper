@@ -95,9 +95,14 @@ class ExampleUnitTest {
 
     val groq = FreeAiKeys(geminiKey = "AIzaTest", openRouterOrGroqKey = "gsk_test")
     assertTrue(groq.hasAnyKey)
+    assertTrue(groq.hasAnyAiProvider)
     assertTrue(groq.hasGeminiKey)
     assertTrue(groq.isGroqKey)
     assertEquals(2, groq.configuredCount)
+
+    val securityOnly = FreeAiKeys(safeBrowsingKey = "safe-test", virusTotalKey = "vt-test")
+    assertTrue(securityOnly.hasAnyKey)
+    assertFalse(securityOnly.hasAnyAiProvider)
   }
 
   @Test
