@@ -70,6 +70,9 @@ jobs:
       - name: Remove duplicate WebP launcher icons
         run: rm -f app/src/main/res/mipmap-*/ic_launcher*.webp
 
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest
+
       - name: Build Debug APK
         run: gradle assembleDebug
 
