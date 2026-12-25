@@ -328,6 +328,11 @@ fun PluginHubSheet(
             style = MaterialTheme.typography.bodySmall,
             color = tokens.textSecondary,
           )
+          Text(
+            "Grant access only to apps you want Vesper to launch or automate. Until enabled, Vesper's app resolver will not target them. This does not unlock an app's private data.",
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.textMuted,
+          )
         }
       }
 
