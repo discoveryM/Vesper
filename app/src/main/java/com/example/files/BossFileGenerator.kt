@@ -373,6 +373,8 @@ object BossFileGenerator {
               "create", "make", "build", "generate", "prepare", "send", "my", "boss",
               "asked", "for", "a", "an", "the", "on", "whatsapp", "instagram", "gmail",
               "screenshot", "please", "need", "me", "to", "powerpoint", "excel", "sheet",
+              "pdf", "docx", "word", "document", "report", "about", "as", "slides", "slide", "deck",
+              "presentation", "spreadsheet", "workbook", "tracker",
             )
         }
         .take(4)
