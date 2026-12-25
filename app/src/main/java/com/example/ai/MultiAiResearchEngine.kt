@@ -309,15 +309,14 @@ class MultiAiResearchEngine(
         queryCloudflareWorkersAi(keys, sanitizedQuestion, effectiveSystem, onLiveStatus, onStreamText)
 
       FreeAiModel.BEAST_MODE ->
-        askDeepResearch(
+        askBeastFourAngle(
           plainTextQuestion = sanitizedQuestion,
-          isFasterHydrogenMode = isFasterHydrogenMode,
-          onLiveStatus = onLiveStatus,
-          onBeastProgress = onBeastProgress,
+          onProgress = onBeastProgress,
           personalContext = personalContext,
           isVoiceMode = isVoiceMode,
           voiceLanguageHint = voiceLanguageHint,
           onStreamText = onStreamText,
+          isFasterHydrogenMode = isFasterHydrogenMode,
         )
     }
   }
@@ -332,6 +331,7 @@ class MultiAiResearchEngine(
     isVoiceMode: Boolean = false,
     voiceLanguageHint: String? = null,
     onStreamText: (String) -> Unit = {},
+    isFasterHydrogenMode: Boolean = false,
   ): ResearchResult = coroutineScope {
     val question = sanitizePlainTextQuestion(plainTextQuestion)
     val keys = keysStore.getKeys()
@@ -375,7 +375,7 @@ class MultiAiResearchEngine(
               keys = keys,
               primaryFirebaseModel = MODEL_GEMINI_FLASH,
               systemInstruction =
-                "You are Vesper (Overview Research Engine). Provide a concise, high-signal overview (under 150 words): core concepts, key components, and primary takeaways.",
+                "You are Vesper's Intent & Solution Planner. Identify the user's actual goal, constraints, success criteria, and the best structure for the requested output. Be concise and concrete; do not assume the task is only a research report.",
               prompt = question,
             )
           }
@@ -397,7 +397,7 @@ class MultiAiResearchEngine(
               keys = keys,
               primaryFirebaseModel = MODEL_GEMINI_FLASH,
               systemInstruction =
-                "You are Vesper (Live Web Research Engine). Provide concise verified facts and practical references (under 150 words).",
+                "You are Vesper's Evidence Researcher. Find relevant, current, verifiable facts and references for the user's task. Separate established facts from uncertainty and never invent sources.",
               prompt = question,
               useGoogleSearchIfKey = true,
             )
@@ -428,7 +428,7 @@ class MultiAiResearchEngine(
                     if (keys.isGroqKey) "qwen/qwen3-32b"
                     else "deepseek/deepseek-r1:free",
                   systemInstruction =
-                    "You are Vesper (Technical Reasoning Engine). Explain step-by-step technical mechanics and causal chains concisely (under 150 words).",
+                    "You are Vesper's Builder & Reasoning Engine. Develop the practical solution, detailed structure, calculations, or implementation needed for the requested task. Preserve requested formats and be concise but specific.",
                   prompt = question,
                 )
               } catch (e: CancellationException) {
@@ -438,7 +438,7 @@ class MultiAiResearchEngine(
                   keys = keys,
                   primaryFirebaseModel = MODEL_GEMINI_FLASH,
                   systemInstruction =
-                    "You are Vesper (Technical Reasoning Engine). Break down technical mechanics and edge cases concisely (under 150 words).",
+                    "You are Vesper's Builder & Reasoning Engine. Develop the practical solution, detailed structure, calculations, or implementation needed for the requested task. Preserve requested formats and be concise but specific.",
                   prompt = question,
                 )
               }
@@ -448,7 +448,7 @@ class MultiAiResearchEngine(
                   keys = keys,
                   models = listOf("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"),
                   systemInstruction =
-                    "You are Vesper (Technical Reasoning Engine). Explain step-by-step technical mechanics and edge cases concisely (under 150 words).",
+                    "You are Vesper's Builder & Reasoning Engine. Develop the practical solution, detailed structure, calculations, or implementation needed for the requested task. Preserve requested formats and be concise but specific.",
                   prompt = question,
                 ) ?: throw IOException("Cloudflare AI returned empty output")
               } catch (e: CancellationException) {
@@ -458,7 +458,7 @@ class MultiAiResearchEngine(
                   keys = keys,
                   primaryFirebaseModel = MODEL_GEMINI_FLASH,
                   systemInstruction =
-                    "You are Vesper (Technical Reasoning Engine). Break down technical mechanics and edge cases concisely (under 150 words).",
+                    "You are Vesper's Builder & Reasoning Engine. Develop the practical solution, detailed structure, calculations, or implementation needed for the requested task. Preserve requested formats and be concise but specific.",
                   prompt = question,
                 )
               }
@@ -467,7 +467,7 @@ class MultiAiResearchEngine(
                 keys = keys,
                 primaryFirebaseModel = MODEL_GEMINI_FLASH,
                 systemInstruction =
-                  "You are Vesper (Technical Reasoning Engine). Break down technical mechanics and edge cases concisely (under 150 words).",
+                  "You are Vesper's Builder & Reasoning Engine. Develop the practical solution, detailed structure, calculations, or implementation needed for the requested task. Preserve requested formats and be concise but specific.",
                 prompt = question,
               )
             }
@@ -486,13 +486,28 @@ class MultiAiResearchEngine(
       val result =
         try {
           withTimeout(BEAST_WORKER_TIMEOUT_MS) {
-            queryBestAvailableAi(
-              keys = keys,
-              primaryFirebaseModel = MODEL_GEMINI_LITE,
-              systemInstruction =
-                "You are Vesper (Critical Perspectives Engine). Identify top counterarguments, limitations, and trade-offs concisely (under 150 words).",
-              prompt = question,
-            )
+            if (keys.hasCloudflareKey) {
+              tryCloudflareModels(
+                keys = keys,
+                models = listOf("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"),
+                systemInstruction =
+                  "You are Vesper's Quality & Risk Reviewer. Critique the proposed answer or deliverable for factual gaps, missing requirements, weak assumptions, safety issues, and practical failure points. Suggest specific corrections.",
+                prompt = question,
+              ) ?: queryBestAvailableAi(
+                keys = keys,
+                primaryFirebaseModel = MODEL_GEMINI_LITE,
+                systemInstruction = "You are Vesper's Quality & Risk Reviewer. Critique the proposed answer or deliverable for factual gaps, missing requirements, weak assumptions, safety issues, and practical failure points. Suggest specific corrections.",
+                prompt = question,
+              )
+            } else {
+              queryBestAvailableAi(
+                keys = keys,
+                primaryFirebaseModel = MODEL_GEMINI_LITE,
+                systemInstruction =
+                  "You are Vesper's Quality & Risk Reviewer. Critique the proposed answer or deliverable for factual gaps, missing requirements, weak assumptions, safety issues, and practical failure points. Suggest specific corrections.",
+                prompt = question,
+              )
+            }
           }
         } catch (e: CancellationException) {
           throw e
@@ -513,16 +528,19 @@ class MultiAiResearchEngine(
 
     val synthesisSystem =
       """
-      You are Vesper, an intelligent personal AI assistant in Deep Research Synthesis Mode.
-      When provided with outputs from 4 research engines (Overview, Live Web, Technical Reasoning, and Critical Perspectives), combine them into one authoritative report:
-      - Eliminate redundant points across the 4 sources.
-      - Highlight where the models agree vs. where data conflicts.
-      - Structure the final output cleanly into these exact 4 sections:
-        1. Executive Summary
-        2. Deep Dive Findings
-        3. Technical/Practical Breakdown
-        4. Key Caveats/Next Steps
-      - For any medical, health, symptom, or medication-related question, provide strictly educational context, avoid diagnosing or prescribing, and advise consulting a licensed physician or healthcare professional.
+      You are Vesper, the master orchestrator in Deep Research & Task Execution Mode.
+      Synthesize the four independent engines into one high-quality final result.
+      - Resolve contradictions where possible; explicitly flag any disagreement or missing evidence.
+      - Remove repetition and check factual consistency, calculations, and internal logic.
+      - Follow the user's requested output type instead of forcing a generic research-report template.
+      - If the user requests a presentation or slide deck, produce clearly numbered slide headings with a title and 3–5 useful bullet points per slide.
+      - If the user requests a spreadsheet, produce a clean table with meaningful column headings and rows.
+      - If the user requests a Word/PDF document or report, produce a complete polished document with a title, sections, and actionable conclusions.
+      - If the user requests code, provide complete code in the requested language plus concise usage notes.
+      - If the user requests a flowchart, mind map, system diagram, or chart, include exactly one valid [DIAGRAM_SPEC] JSON block at the end.
+      - For ordinary chat questions, answer naturally and directly; use research-report sections only when they genuinely improve clarity.
+      - Never invent citations, sources, measurements, or certainty. Distinguish verified facts from assumptions.
+      - For medical questions, provide educational context only; do not diagnose or prescribe; encourage appropriate professional care.
       """.trimIndent() + contextSuffix
 
     val synthesisInput =
@@ -542,9 +560,37 @@ class MultiAiResearchEngine(
         appendLine(critiqueOut.take(3000))
       }
 
+    val hydrogenApiKey =
+      when {
+        keys.hasGeminiKey -> keys.geminiKey.trim()
+        isFirebaseAvailable() ->
+          runCatching { FirebaseApp.getInstance().options.apiKey }.getOrNull().orEmpty()
+        else -> ""
+      }
+    val hydrogenRemaining = hydrogenQuotaStore?.getRemainingRequests() ?: HydrogenQuotaStore.DAILY_CAP
+    var synthesisCitations = emptyList<SearchCitation>()
     val masterReport =
       try {
-        queryBestAvailableAi(
+        val hydrogenSynthesis =
+          if (hydrogenApiKey.isNotBlank() && hydrogenRemaining > 0) {
+            runCatching {
+              onLiveStatus("Cross-checking all research with Gemini Hydrogen synthesis…")
+              executeGeminiHydrogenRequest(
+                apiKey = hydrogenApiKey,
+                systemInstruction = synthesisSystem,
+                prompt = synthesisInput,
+                isFasterMode = isFasterHydrogenMode,
+                onStreamText = onStreamText,
+                onStreamCitations = { synthesisCitations = it },
+              ).also { hydrogenQuotaStore?.recordRequestCompleted() }.text
+            }.onFailure { error ->
+              if (error.isRateLimitOrQuotaError()) hydrogenQuotaStore?.recordQuotaExceeded()
+              Log.w(TAG, "Hydrogen master synthesis unavailable; using Gemini fallback: ${error.message}")
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+          } else {
+            null
+          }
+        hydrogenSynthesis ?: queryBestAvailableAi(
           keys = keys,
           primaryFirebaseModel = MODEL_GEMINI_FLASH,
           systemInstruction = synthesisSystem,
@@ -573,7 +619,17 @@ class MultiAiResearchEngine(
     ResearchResult(
       text = masterReport,
       isBeastReport = true,
-      attributionTags = listOf("BEAST DEEP RESEARCH", "GEMINI 3.8 FLASH"),
+      attributionTags =
+        buildList {
+          add("BEAST DEEP RESEARCH")
+          add("4-ANGLE SYNTHESIS")
+          add(if (hydrogenApiKey.isNotBlank() && hydrogenRemaining > 0) "GEMINI HYDROGEN SYNTHESIS" else "GEMINI SYNTHESIS")
+          if (keys.hasOpenRouterOrGroqKey) add(if (keys.isGroqKey) "GROQ REASONING" else "OPENROUTER REASONING")
+          if (keys.hasCloudflareKey) add("CLOUDFLARE REVIEW")
+          add("LIVE WEB CHECK")
+        }.distinct(),
+      citations = synthesisCitations,
+      resolvedModel = FreeAiModel.BEAST_MODE,
       rawPerspectives =
         BeastPerspectives(
           overview = overviewOut,
