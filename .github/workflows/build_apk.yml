@@ -7,6 +7,10 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -72,10 +76,30 @@ jobs:
         run: rm -f app/src/main/res/mipmap-*/ic_launcher*.webp
 
       - name: Run Unit Tests
-        run: gradle testDebugUnitTest
+        run: |
+          for attempt in 1 2 3; do
+            if gradle --no-configuration-cache --max-workers=2 testDebugUnitTest; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Unit-test dependency/build attempt $attempt failed; retrying shortly..."
+              sleep 20
+            fi
+          done
+          exit 1
 
       - name: Build Debug APK
-        run: gradle assembleDebug
+        run: |
+          for attempt in 1 2 3; do
+            if gradle --no-configuration-cache --max-workers=2 assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "APK dependency/build attempt $attempt failed; retrying shortly..."
+              sleep 20
+            fi
+          done
+          exit 1
 
       - name: Upload APK for Download
         uses: actions/upload-artifact@v4
