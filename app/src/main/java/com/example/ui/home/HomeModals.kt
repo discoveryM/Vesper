@@ -199,6 +199,7 @@ fun SettingsBottomSheet(
   savedMemoriesCount: Int,
   hyperModeEnabled: Boolean,
   onOpenPersonalIntelligence: () -> Unit,
+  onOpenPersonalization: () -> Unit,
   onOpenAdvancedFeatures: () -> Unit,
   onOpenPluginHub: () -> Unit,
   onOpenVolumeShortcutPopup: () -> Unit,
@@ -258,6 +259,19 @@ fun SettingsBottomSheet(
         onClick = {
           onDismiss()
           onOpenPersonalIntelligence()
+        },
+      )
+
+      SettingsActionRow(
+        icon = Icons.Outlined.Settings,
+        title = "Personalization",
+        subtitle = "Choose Vesper's personality, tone and response style",
+        statusBadge = "CUSTOMIZE",
+        statusActive = false,
+        testTag = "settings_personalization_row",
+        onClick = {
+          onDismiss()
+          onOpenPersonalization()
         },
       )
 
