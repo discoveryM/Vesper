@@ -35,6 +35,7 @@ jobs:
           fi
 
       - name: Print Package Name & SHA-1 Fingerprint
+        if: github.event_name != 'pull_request'
         run: gradle signingReport
 
       - name: Restore google-services.json if configured in GitHub Secrets
