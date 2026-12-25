@@ -28,9 +28,13 @@ class PluginHubStore(private val context: Context) {
   suspend fun getEnabledPluginIds(): Set<String> = enabledPluginIds.first()
 
   suspend fun addCustomWebsite(rawUrl: String): Boolean {
-    val normalized = rawUrl.trim().let { if (it.startsWith("https://", ignoreCase = true)) it else "https://$it" }
+    val input = rawUrl.trim()
+    if (input.startsWith("http://", ignoreCase = true) || input.contains("://") && !input.startsWith("https://", ignoreCase = true)) {
+      return false
+    }
+    val normalized = if (input.startsWith("https://", ignoreCase = true)) input else "https://$input"
     val uri = Uri.parse(normalized)
-    if (uri.scheme != "https" || uri.host.isNullOrBlank()) return false
+    if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.host.contains(" ")) return false
     context.pluginHubDataStore.edit { prefs ->
       prefs[customWebsitesKey] = (prefs[customWebsitesKey] ?: emptySet()) + normalized
     }
