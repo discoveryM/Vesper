@@ -337,7 +337,7 @@ class MultiAiResearchEngine(
   ): ResearchResult = coroutineScope {
     val question = sanitizePlainTextQuestion(plainTextQuestion)
     val keys = keysStore.getKeys()
-    if (!isFirebaseAvailable() && !keys.hasAnyKey) {
+    if (!isFirebaseAvailable() && !keys.hasAnyAiProvider) {
       throw MissingAiConfigException(
         "Cloud AI config is not bundled in this GitHub APK build.\n\n" +
           "Generate/download the APK directly from AI Studio (Gemini 3.8 Flash runs there with zero API keys or Firebase account), or add GOOGLE_SERVICES_JSON_B64 / GEMINI_API_KEY in your GitHub Repository Secrets.",
@@ -1667,13 +1667,13 @@ class MultiAiResearchEngine(
           primaryModel = primaryFirebaseModel,
           systemInstruction = systemInstruction,
           prompt = prompt,
-          allowSecondaryRetry = !keys.hasAnyKey,
+          allowSecondaryRetry = !keys.hasAnyAiProvider,
           onStreamText = onStreamText,
         )
       } catch (e: CancellationException) {
         throw e
       } catch (firebaseErr: Exception) {
-        if (firebaseErr.isTimeoutError() && !keys.hasAnyKey) {
+        if (firebaseErr.isTimeoutError() && !keys.hasAnyAiProvider) {
           throw firebaseErr
         }
         tryOptionalUserKeys(
