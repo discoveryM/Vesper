@@ -2,6 +2,7 @@ package com.example
 
 import com.example.ai.BeastPerspectives
 import com.example.ai.BeastStepProgress
+import com.example.ai.DiagramChartParser
 import com.example.ai.FreeAiModel
 import com.example.ai.MultiAiResearchEngine
 import com.example.ai.PersonalMemoryExtractor
@@ -125,6 +126,14 @@ class ExampleUnitTest {
     assertNotNull(screenshotTask)
     assertEquals(DeliverableFileType.PPTX, screenshotTask?.type)
 
+    val pdf = BossFileGenerator.detectBossTask("Prepare a PDF report about renewable energy", false)
+    assertNotNull(pdf)
+    assertEquals(DeliverableFileType.PDF, pdf?.type)
+
+    val word = BossFileGenerator.detectBossTask("Write a Word document about photosynthesis", false)
+    assertNotNull(word)
+    assertEquals(DeliverableFileType.DOCX, word?.type)
+
     val normalQuestion =
       BossFileGenerator.detectBossTask(
         promptText = "Compare Rust and Zig memory safety",
@@ -186,6 +195,15 @@ class ExampleUnitTest {
       MultiAiResearchEngine.shouldExplainVisually(
         userPrompt = "How does photosynthesis work?",
         answerText = "Photosynthesis converts sunlight, water, and carbon dioxide into glucose and oxygen inside plant chloroplasts across light-dependent and Calvin cycle reactions.",
+        isBeastReport = false,
+      ),
+    )
+
+    assertTrue(DiagramChartParser.isDiagramOrChartRequest("Create a diagram of the water cycle"))
+    assertTrue(
+      MultiAiResearchEngine.shouldExplainVisually(
+        userPrompt = "Make a diagram of the water cycle",
+        answerText = "Water evaporates, condenses, and falls as precipitation.",
         isBeastReport = false,
       ),
     )
