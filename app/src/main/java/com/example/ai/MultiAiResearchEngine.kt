@@ -569,6 +569,7 @@ class MultiAiResearchEngine(
       }
     val hydrogenRemaining = hydrogenQuotaStore?.getRemainingRequests() ?: HydrogenQuotaStore.DAILY_CAP
     var synthesisCitations = emptyList<SearchCitation>()
+    var usedHydrogenSynthesis = false
     val masterReport =
       try {
         val hydrogenSynthesis =
@@ -582,8 +583,12 @@ class MultiAiResearchEngine(
                 isFasterMode = isFasterHydrogenMode,
                 onStreamText = onStreamText,
                 onStreamCitations = { synthesisCitations = it },
-              ).also { hydrogenQuotaStore?.recordRequestCompleted() }.text
+              ).also {
+                usedHydrogenSynthesis = true
+                hydrogenQuotaStore?.recordRequestCompleted()
+              }.text
             }.onFailure { error ->
+              if (error is CancellationException) throw error
               if (error.isRateLimitOrQuotaError()) hydrogenQuotaStore?.recordQuotaExceeded()
               Log.w(TAG, "Hydrogen master synthesis unavailable; using Gemini fallback: ${error.message}")
             }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -623,7 +628,7 @@ class MultiAiResearchEngine(
         buildList {
           add("BEAST DEEP RESEARCH")
           add("4-ANGLE SYNTHESIS")
-          add(if (hydrogenApiKey.isNotBlank() && hydrogenRemaining > 0) "GEMINI HYDROGEN SYNTHESIS" else "GEMINI SYNTHESIS")
+          add(if (usedHydrogenSynthesis) "GEMINI HYDROGEN SYNTHESIS" else "GEMINI SYNTHESIS")
           if (keys.hasOpenRouterOrGroqKey) add(if (keys.isGroqKey) "GROQ REASONING" else "OPENROUTER REASONING")
           if (keys.hasCloudflareKey) add("CLOUDFLARE REVIEW")
           add("LIVE WEB CHECK")
