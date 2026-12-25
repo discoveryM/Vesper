@@ -51,8 +51,8 @@ sealed interface AppResolutionResult {
 }
 
 /**
- * 100% on-device app & task resolver powered by PackageManager (<queries>) and AppVaultStore.
- * Never uploads installed app lists or local file URIs to any cloud endpoint.
+ * On-device app & task resolver powered by PackageManager (<queries>), AppVaultStore and
+ * PluginHubStore's explicit app allowlist. Never uploads installed app lists or local file URIs.
  */
 class SmartAppResolver(
   private val context: Context,
