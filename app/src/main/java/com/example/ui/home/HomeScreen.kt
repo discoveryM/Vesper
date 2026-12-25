@@ -493,6 +493,10 @@ fun HomeScreen(
           if (!hasConversation) {
             CenteredGreetingEmptyState(
               userFirstName = userProfile.firstName,
+              onPromptSelected = { prompt ->
+                viewModel.onInputChanged(prompt)
+                viewModel.submitCommand()
+              },
               modifier = Modifier.fillMaxSize(),
             )
           } else {
@@ -1129,6 +1133,7 @@ private fun UserProfileAvatar(firstName: String, photoUri: String?) {
 @Composable
 private fun CenteredGreetingEmptyState(
   userFirstName: String,
+  onPromptSelected: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val tokens = VesperTokens.colors
@@ -1137,32 +1142,150 @@ private fun CenteredGreetingEmptyState(
 
   Box(
     contentAlignment = Alignment.Center,
-    modifier = modifier.padding(horizontal = 24.dp, vertical = 24.dp).padding(bottom = 84.dp),
+    modifier = modifier.padding(horizontal = 22.dp, vertical = 18.dp).padding(bottom = 76.dp),
   ) {
     AnimatedVisibility(
       visible = visible,
-      enter = fadeIn(tween(450, easing = FastOutSlowInEasing)),
+      enter = fadeIn(tween(450, easing = FastOutSlowInEasing)) +
+        slideInVertically(initialOffsetY = { it / 18 }, animationSpec = tween(450)),
     ) {
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp),
       ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .size(58.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+              Brush.linearGradient(
+                listOf(tokens.accentSilverBlue.copy(alpha = 0.22f), tokens.elevatedSurface),
+              ),
+            )
+            .hairlineBorder(RoundedCornerShape(20.dp), tokens.focusedBorder),
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.Psychology,
+            contentDescription = null,
+            tint = tokens.accentSilverBlue,
+            modifier = Modifier.size(29.dp),
+          )
+        }
+
+        Text(
+          text = "YOUR PERSONAL AI WORKSPACE",
+          style = MaterialTheme.typography.labelSmall,
+          color = tokens.accentSilverBlue,
+          modifier = Modifier.padding(top = 17.dp),
+        )
         Text(
           text = stringResource(R.string.empty_greeting_prefix, userFirstName),
           style = MaterialTheme.typography.displaySmall,
           color = tokens.textPrimary,
           textAlign = TextAlign.Center,
-          modifier = Modifier.testTag("empty_greeting"),
+          modifier = Modifier.padding(top = 7.dp).testTag("empty_greeting"),
         )
         Text(
-          text = stringResource(R.string.empty_subtitle),
-          style = MaterialTheme.typography.bodyLarge,
+          text = "Think, create, learn and get things done.",
+          style = MaterialTheme.typography.bodyMedium,
           color = tokens.textSecondary,
           textAlign = TextAlign.Center,
-          modifier = Modifier.padding(top = 8.dp).testTag("empty_subtitle"),
+          modifier = Modifier.padding(top = 7.dp, bottom = 22.dp).testTag("empty_subtitle"),
+        )
+
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          QuickPromptCard(
+            title = "Explain a topic",
+            subtitle = "Learn it step by step",
+            icon = Icons.Outlined.Psychology,
+            modifier = Modifier.weight(1f),
+            onClick = { onPromptSelected("Explain a difficult topic to me step by step, using a simple example.") },
+          )
+          QuickPromptCard(
+            title = "Research deeply",
+            subtitle = "Explore ideas and facts",
+            icon = Icons.Outlined.Language,
+            modifier = Modifier.weight(1f),
+            onClick = { onPromptSelected("Research this topic deeply, compare the key perspectives, and summarize the findings: ") },
+          )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          QuickPromptCard(
+            title = "Make a plan",
+            subtitle = "Turn a goal into steps",
+            icon = Icons.Outlined.Bolt,
+            modifier = Modifier.weight(1f),
+            onClick = { onPromptSelected("Help me turn this goal into a realistic step-by-step plan: ") },
+          )
+          QuickPromptCard(
+            title = "Write something",
+            subtitle = "Draft, refine or create",
+            icon = Icons.Outlined.Description,
+            modifier = Modifier.weight(1f),
+            onClick = { onPromptSelected("Help me write or improve this. Ask me what the writing is for if needed: ") },
+          )
+        }
+
+        Text(
+          text = "Or ask Vesper anything below",
+          style = MaterialTheme.typography.labelMedium,
+          color = tokens.textMuted,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.padding(top = 19.dp),
         )
       }
     }
+  }
+}
+
+@Composable
+private fun QuickPromptCard(
+  title: String,
+  subtitle: String,
+  icon: ImageVector,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  val tokens = VesperTokens.colors
+  val shape = RoundedCornerShape(17.dp)
+  Column(
+    verticalArrangement = Arrangement.spacedBy(7.dp),
+    modifier = modifier
+      .clip(shape)
+      .background(tokens.elevatedSurface)
+      .hairlineBorder(shape, tokens.hairlineBorder)
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(horizontal = 13.dp, vertical = 13.dp)
+      .heightIn(min = 94.dp),
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = tokens.accentSilverBlue,
+      modifier = Modifier.size(19.dp),
+    )
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelLarge,
+      color = tokens.textPrimary,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+      text = subtitle,
+      style = MaterialTheme.typography.bodySmall,
+      color = tokens.textSecondary,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
