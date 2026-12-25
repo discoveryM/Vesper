@@ -18,14 +18,28 @@ private val Context.pluginHubDataStore: DataStore<Preferences> by
 class PluginHubStore(private val context: Context) {
   private val enabledKey = stringSetPreferencesKey("enabled_plugin_ids")
   private val customWebsitesKey = stringSetPreferencesKey("custom_websites")
+  private val enabledAppPackagesKey = stringSetPreferencesKey("enabled_app_packages")
 
   val enabledPluginIds: Flow<Set<String>> =
     context.pluginHubDataStore.data.map { it[enabledKey] ?: emptySet() }
+
+  val enabledAppPackages: Flow<Set<String>> =
+    context.pluginHubDataStore.data.map { it[enabledAppPackagesKey] ?: emptySet() }
 
   val customWebsites: Flow<Set<String>> =
     context.pluginHubDataStore.data.map { it[customWebsitesKey] ?: emptySet() }
 
   suspend fun getEnabledPluginIds(): Set<String> = enabledPluginIds.first()
+
+  suspend fun getEnabledAppPackages(): Set<String> = enabledAppPackages.first()
+
+  suspend fun setAppPackageEnabled(packageName: String, enabled: Boolean) {
+    context.pluginHubDataStore.edit { prefs ->
+      val current = prefs[enabledAppPackagesKey] ?: emptySet()
+      prefs[enabledAppPackagesKey] =
+        if (enabled) current + packageName else current - packageName
+    }
+  }
 
   suspend fun addCustomWebsite(rawUrl: String): Boolean {
     val input = rawUrl.trim()
