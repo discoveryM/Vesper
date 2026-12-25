@@ -1203,14 +1203,14 @@ private fun CenteredGreetingEmptyState(
             subtitle = "Learn it step by step",
             icon = Icons.Outlined.Psychology,
             modifier = Modifier.weight(1f),
-            onClick = { onPromptSelected("Explain a difficult topic to me step by step, using a simple example.") },
+            onClick = { onPromptSelected("Teach me a difficult topic step by step. Start with a simple explanation, use an example, then give me a short quiz.") },
           )
           QuickPromptCard(
             title = "Research deeply",
             subtitle = "Explore ideas and facts",
             icon = Icons.Outlined.Language,
             modifier = Modifier.weight(1f),
-            onClick = { onPromptSelected("Research this topic deeply, compare the key perspectives, and summarize the findings: ") },
+            onClick = { onPromptSelected("Give me a deep research overview of an interesting topic. Compare the main perspectives, explain the evidence, and summarize what is still uncertain.") },
           )
         }
         Spacer(modifier = Modifier.height(10.dp))
@@ -1223,14 +1223,14 @@ private fun CenteredGreetingEmptyState(
             subtitle = "Turn a goal into steps",
             icon = Icons.Outlined.Bolt,
             modifier = Modifier.weight(1f),
-            onClick = { onPromptSelected("Help me turn this goal into a realistic step-by-step plan: ") },
+            onClick = { onPromptSelected("Help me turn my current goals into a realistic step-by-step plan, with priorities and a simple timeline.") },
           )
           QuickPromptCard(
             title = "Write something",
             subtitle = "Draft, refine or create",
             icon = Icons.Outlined.Description,
             modifier = Modifier.weight(1f),
-            onClick = { onPromptSelected("Help me write or improve this. Ask me what the writing is for if needed: ") },
+            onClick = { onPromptSelected("Help me draft a clear, polished piece of writing. First ask what I am writing and who it is for.") },
           )
         }
 
