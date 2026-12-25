@@ -110,8 +110,12 @@ class SmartAppResolver(
     }
     return withContext(Dispatchers.Default) {
       val disabledPackages = appVaultStore.getDisabledPackages()
+      val explicitlyEnabledPackages =
+        com.example.data.PluginHubStore(context.applicationContext).getEnabledAppPackages()
       val allowedApps =
-        loadAllLaunchableAppsForVault(includeIcons = false).filterNot { it.packageName in disabledPackages }
+        loadAllLaunchableAppsForVault(includeIcons = false)
+          .filter { it.packageName in explicitlyEnabledPackages }
+          .filterNot { it.packageName in disabledPackages }
 
       // Step A: Natural App Name & Explicit-Verb Fuzzy Matching
       val explicitMatch =
