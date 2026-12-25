@@ -160,6 +160,7 @@ fun PluginHubSheet(
   val disabledPackages by appVaultStore.disabledPackagesFlow.collectAsState(initial = emptySet())
   var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
   var customWebsiteInput by remember { mutableStateOf("") }
+  var installedAppQuery by remember { mutableStateOf("") }
   var customWebsiteError by remember { mutableStateOf<String?>(null) }
   var pendingLaunch by remember { mutableStateOf<PendingPluginLaunch?>(null) }
 
@@ -326,7 +327,16 @@ fun PluginHubSheet(
         }
       }
 
-      installedApps.forEach { app ->
+      OutlinedTextField(
+        value = installedAppQuery,
+        onValueChange = { installedAppQuery = it },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        label = { Text("Search installed apps") },
+      )
+      installedApps
+        .filter { it.label.contains(installedAppQuery, ignoreCase = true) }
+        .forEach { app ->
         val appEnabled = app.packageName !in disabledPackages
         InstalledAppRow(
           app = app,
