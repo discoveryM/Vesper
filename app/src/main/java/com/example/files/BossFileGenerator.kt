@@ -390,6 +390,50 @@ object BossFileGenerator {
     sourceText: String,
     structuredBody: String?,
   ): List<SlideSpec> {
+    val slideHeading = Regex("""(?i)^#{0,3}\\s*(?:slide\\s*)?(\\d{1,2})\\s*[:.)—-]\\s*(.+)$""")
+    val parsedSlides = mutableListOf<SlideSpec>()
+    var currentTitle: String? = null
+    val currentBullets = mutableListOf<String>()
+
+    fun finishSlide() {
+      val title = currentTitle ?: return
+      parsedSlides.add(
+        SlideSpec(
+          title = title.take(64),
+          bullets = currentBullets.filter { it.isNotBlank() }.take(5).ifEmpty { listOf("Key points to be confirmed") },
+        ),
+      )
+      currentTitle = null
+      currentBullets.clear()
+    }
+
+    structuredBody.orEmpty().lines().forEach { rawLine ->
+      val line = rawLine.trim()
+      val heading = slideHeading.find(line)
+      if (heading != null) {
+        finishSlide()
+        currentTitle = heading.groupValues[2].trim().ifBlank { "Slide ${heading.groupValues[1]}" }
+      } else if (currentTitle != null && line.isNotBlank()) {
+        val bullet = line
+          .replace(Regex("""^[-*•]\\s*"""), "")
+          .replace(Regex("""^\\d+[.)]\\s*"""), "")
+          .trim()
+        if (bullet.isNotBlank() && !bullet.startsWith("|")) {
+          currentBullets.add(bullet.take(180))
+        }
+      }
+    }
+    finishSlide()
+
+    if (parsedSlides.isNotEmpty()) {
+      return listOf(
+        SlideSpec(
+          deckTitle,
+          listOf("Prepared by Vesper", "Request: ${sourceText.take(100)}"),
+        ),
+      ) + parsedSlides.take(9)
+    }
+
     val rawLines =
       structuredBody
         ?.lines()
@@ -419,6 +463,15 @@ object BossFileGenerator {
     sourceText: String,
     structuredBody: String?,
   ): List<List<String>> {
+    val tableRows =
+      structuredBody.orEmpty().lines().mapNotNull { rawLine ->
+        if (!rawLine.contains("|")) return@mapNotNull null
+        val cells = rawLine.trim().trim('|').split('|').map { it.trim() }
+        if (cells.isEmpty() || cells.all { it.matches(Regex(""":?-{3,}:?""")) }) null
+        else cells.map { it.take(100) }
+      }
+    if (tableRows.size >= 2) return tableRows.take(41)
+
     val header = listOf("Item / Workstream", "Owner", "Status", "Estimate / Value")
     val aiLines =
       structuredBody
@@ -431,16 +484,16 @@ object BossFileGenerator {
     if (aiLines.isNotEmpty()) {
       val rows = mutableListOf(header)
       aiLines.forEachIndexed { idx, line ->
-        rows.add(listOf(line.take(64), "Assigned", if (idx == 0) "In Progress" else "Planned", "${(idx + 1) * 250}"))
+        rows.add(listOf(line.take(64), "Assigned", if (idx == 0) "In Progress" else "Planned", "Estimate ${idx + 1}"))
       }
       return rows
     }
 
     return listOf(
       header,
-      listOf("$sheetTitle — Primary Deliverable", "Lead", "In Progress", "1200"),
-      listOf("Stakeholder Review (${sourceText.take(28)})", "Team", "Planned", "800"),
-      listOf("Final QA & Handoff", "Vesper", "Ready", "500"),
+      listOf("${sheetTitle} — Primary Deliverable", "Lead", "In Progress", "To estimate"),
+      listOf("Stakeholder Review (${sourceText.take(28)})", "Team", "Planned", "To estimate"),
+      listOf("Final QA & Handoff", "Vesper", "Ready", "To estimate"),
     )
   }
 
