@@ -131,6 +131,18 @@
             </intent-filter>
         </service>
 
+        <!-- AppAuth receives the authorization redirect after the system browser returns. -->
+        <activity
+            android:name="net.openid.appauth.RedirectUriReceiverActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.discoverym.vesper" />
+            </intent-filter>
+        </activity>
+
     </application>
 
 </manifest>
