@@ -750,6 +750,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             } else {
               null
             }
+          val didUseMultiAi =
+            useDeepResearchForDeliverable && !structuredOutline.isNullOrBlank()
 
           val deliverable =
             BossFileGenerator.generateDeliverable(
@@ -765,11 +767,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 id = assistantMessageId,
                 isUser = false,
                 text =
-                  "Prepared ${deliverable.fileName} (${deliverable.sizeLabel}). ${if (useDeepResearchForDeliverable) "The content was planned and reviewed through Vesper's multi-engine workflow." else "The file is ready to open or share."} Tap Open to preview or share directly.",
+                  "Prepared ${deliverable.fileName} (${deliverable.sizeLabel}). ${if (didUseMultiAi) "The content was planned and reviewed through Vesper's multi-engine workflow." else "The file is ready to open or share."} Tap Open to preview or share directly.",
                 category = ResponseCategory.LOCAL_ACTION,
                 attributionTags =
                   (listOf("SMART DELIVERABLE", deliverable.type.badgeLabel, "FILE BRIDGE") +
-                    if (useDeepResearchForDeliverable) listOf("MULTI-AI SYNTHESIS") else emptyList()),
+                    if (didUseMultiAi) listOf("MULTI-AI SYNTHESIS") else emptyList()),
                 deliverable = deliverable,
               ),
           )
