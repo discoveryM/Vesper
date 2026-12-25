@@ -390,7 +390,7 @@ object BossFileGenerator {
     sourceText: String,
     structuredBody: String?,
   ): List<SlideSpec> {
-    val slideHeading = Regex("""(?i)^#{0,3}\\s*(?:slide\\s*)?(\\d{1,2})\\s*[:.)—-]\\s*(.+)$""")
+    val slideHeading = Regex("""(?i)^#{0,3}\s*(?:slide\s*)?(\d{1,2})\s*[:.)—-]\s*(.+)$""")
     val parsedSlides = mutableListOf<SlideSpec>()
     var currentTitle: String? = null
     val currentBullets = mutableListOf<String>()
@@ -415,8 +415,8 @@ object BossFileGenerator {
         currentTitle = heading.groupValues[2].trim().ifBlank { "Slide ${heading.groupValues[1]}" }
       } else if (currentTitle != null && line.isNotBlank()) {
         val bullet = line
-          .replace(Regex("""^[-*•]\\s*"""), "")
-          .replace(Regex("""^\\d+[.)]\\s*"""), "")
+          .replace(Regex("""^[-*•]\s*"""), "")
+          .replace(Regex("""^\d+[.)]\s*"""), "")
           .trim()
         if (bullet.isNotBlank() && !bullet.startsWith("|")) {
           currentBullets.add(bullet.take(180))
