@@ -479,6 +479,19 @@ fun HomeScreen(
           Modifier
             .fillMaxSize()
             .background(tokens.canvasBackground)
+            .drawBehind {
+              drawRect(
+                brush = Brush.radialGradient(
+                  colors = listOf(
+                    tokens.accentSilverBlueHalo.copy(alpha = 0.52f),
+                    tokens.canvasBackground.copy(alpha = 0.16f),
+                    Color.Transparent,
+                  ),
+                  center = Offset(size.width * 0.52f, size.height * 0.08f),
+                  radius = size.maxDimension * 0.82f,
+                ),
+              )
+            }
             .padding(top = innerPadding.calculateTopPadding()),
       ) {
         AnimatedContent(
@@ -1301,7 +1314,15 @@ private fun UserPillBubble(message: ChatMessage) {
         Modifier
           .widthIn(max = 310.dp)
           .clip(shape)
-          .background(tokens.userBubble)
+          .background(
+            Brush.linearGradient(
+              listOf(
+                tokens.userBubble.copy(alpha = 0.98f),
+                tokens.elevatedSurface.copy(alpha = 0.98f),
+              ),
+            ),
+          )
+          .hairlineBorder(shape, tokens.capsuleBorder)
           .padding(horizontal = 18.dp, vertical = 12.dp),
     ) {
       if (message.attachmentLabel != null) {
@@ -1354,6 +1375,21 @@ private fun AssistantResponseBlock(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .size(25.dp)
+          .clip(RoundedCornerShape(9.dp))
+          .background(tokens.accentSilverBlueHalo.copy(alpha = 0.55f))
+          .hairlineBorder(RoundedCornerShape(9.dp), tokens.hairlineBorder),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.Psychology,
+          contentDescription = null,
+          tint = tokens.accentSilverBlue,
+          modifier = Modifier.size(15.dp),
+        )
+      }
       Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(dotColor))
       Text(text = tagLabel, style = MaterialTheme.typography.labelSmall, color = tokens.textSecondary)
     }
@@ -2448,10 +2484,10 @@ private fun FloatingInputCapsule(
         .padding(horizontal = 16.dp, vertical = 12.dp),
   ) {
     Surface(
-      color = tokens.elevatedSurface,
+      color = tokens.elevatedSurface.copy(alpha = 0.98f),
       shape = capsuleShape,
       tonalElevation = 0.dp,
-      shadowElevation = 0.dp,
+      shadowElevation = if (isFocused || isListening) 12.dp else 5.dp,
       modifier =
         Modifier
           .fillMaxWidth()
