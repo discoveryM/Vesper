@@ -2671,9 +2671,11 @@ class MultiAiResearchEngine(
       isBeastReport: Boolean = false,
     ): Boolean {
       val lowerPrompt = userPrompt.lowercase()
+      val explicitDiagramCue = DiagramChartParser.isDiagramOrChartRequest(userPrompt)
+      if (explicitDiagramCue) return true
+
       val explicitVisualCue =
-        DiagramChartParser.isDiagramOrChartRequest(userPrompt) ||
-          lowerPrompt.contains("explain with image") ||
+        lowerPrompt.contains("explain with image") ||
           lowerPrompt.contains("with an image") ||
           lowerPrompt.contains("with images") ||
           lowerPrompt.contains("visual") ||
