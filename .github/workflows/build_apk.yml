@@ -3,6 +3,8 @@ name: Build Vesper APK & Get SHA-1
 on:
   push:
     branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
   workflow_dispatch:
 
 jobs:
