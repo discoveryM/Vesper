@@ -700,10 +700,21 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             hasImageAttachment = attachment?.mimeType?.startsWith("image/") == true,
           )
         if (bossTask != null) {
+          val useDeepResearchForDeliverable =
+            _uiState.value.isBeastToggleEnabled ||
+              _uiState.value.selectedModel == FreeAiModel.BEAST_MODE
+          val deliverableModel =
+            if (useDeepResearchForDeliverable) FreeAiModel.BEAST_MODE
+            else _uiState.value.selectedModel
           _uiState.update {
             it.copy(
               liveSynthesisStatus =
-                "Building ${bossTask.type.badgeLabel} deliverable locally…",
+                if (useDeepResearchForDeliverable) {
+                  "Researching and building ${bossTask.type.badgeLabel} with multiple AI engines…"
+                } else {
+                  "Building ${bossTask.type.badgeLabel} deliverable…"
+                },
+              beastProgress = if (useDeepResearchForDeliverable) BeastStepProgress() else null,
             )
           }
           val structuredOutline =
@@ -712,15 +723,28 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 val outlinePrompt =
                   when (bossTask.type) {
                     DeliverableFileType.PPTX ->
-                      "Create 6 concise bullet points (1 line each, no markdown headers) for a presentation about: $promptText"
+                      "Create a polished 7-slide presentation for this request: $promptText. Return each slide as a heading exactly like '## Slide 1: Title', followed by 3–5 concise, specific bullet points. Include an opening, context, evidence or examples, analysis, recommendations, and a strong conclusion. Avoid generic filler."
                     DeliverableFileType.XLSX ->
-                      "Create 5 concise spreadsheet line items (1 line each, plain text) for: $promptText"
+                      "Design a useful spreadsheet for this request: $promptText. Return a markdown table with clear column headings and realistic rows. Do not invent real-world figures; label estimates and assumptions."
+                    DeliverableFileType.DOCX, DeliverableFileType.PDF ->
+                      "Write the complete, polished document requested here: $promptText. Include a clear title, useful section headings, concrete details, and a concise conclusion. Do not return only an outline."
                   }
                 researchEngine.ask(
                   plainTextQuestion = outlinePrompt,
-                  model = _uiState.value.selectedModel,
-                  onLiveStatus = {},
+                  model = deliverableModel,
+                  onLiveStatus = { status ->
+                    _uiState.update { it.copy(liveSynthesisStatus = status) }
+                  },
+                  onBeastProgress = { progress ->
+                    _uiState.update {
+                      it.copy(
+                        beastProgress = progress,
+                        isAssemblingResponse = progress.isSynthesizing,
+                      )
+                    }
+                  },
                   personalContext = combinedPersonalContext,
+                  isFasterHydrogenMode = _uiState.value.isFasterHydrogenMode,
                 ).text
               }.getOrNull()
             } else {
@@ -741,10 +765,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 id = assistantMessageId,
                 isUser = false,
                 text =
-                  "Prepared ${deliverable.fileName} (${deliverable.sizeLabel}) locally via App & File Bridge. Tap Open to preview or share directly via Email or WhatsApp.",
+                  "Prepared ${deliverable.fileName} (${deliverable.sizeLabel}). ${if (useDeepResearchForDeliverable) "The content was planned and reviewed through Vesper's multi-engine workflow." else "The file is ready to open or share."} Tap Open to preview or share directly.",
                 category = ResponseCategory.LOCAL_ACTION,
                 attributionTags =
-                  listOf("SMART DELIVERABLE", deliverable.type.badgeLabel, "FILE BRIDGE"),
+                  (listOf("SMART DELIVERABLE", deliverable.type.badgeLabel, "FILE BRIDGE") +
+                    if (useDeepResearchForDeliverable) listOf("MULTI-AI SYNTHESIS") else emptyList()),
                 deliverable = deliverable,
               ),
           )
