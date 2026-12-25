@@ -96,8 +96,13 @@ object VesperAutomationEngine {
 
     val appVaultStore = AppVaultStore(context.applicationContext)
     val disabled = appVaultStore.getDisabledPackages()
+    val explicitlyEnabled =
+      com.example.data.PluginHubStore(context.applicationContext).getEnabledAppPackages()
     val resolver = SmartAppResolver(context.applicationContext, appVaultStore)
-    val allowedApps = resolver.loadAllLaunchableAppsForVault().filterNot { it.packageName in disabled }
+    val allowedApps =
+      resolver.loadAllLaunchableAppsForVault()
+        .filter { it.packageName in explicitlyEnabled }
+        .filterNot { it.packageName in disabled }
 
     val targetApp =
       allowedApps

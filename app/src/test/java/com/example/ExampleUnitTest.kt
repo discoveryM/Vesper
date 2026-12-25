@@ -2,6 +2,7 @@ package com.example
 
 import com.example.ai.BeastPerspectives
 import com.example.ai.BeastStepProgress
+import com.example.ai.DiagramChartParser
 import com.example.ai.FreeAiModel
 import com.example.ai.MultiAiResearchEngine
 import com.example.ai.PersonalMemoryExtractor
@@ -94,9 +95,14 @@ class ExampleUnitTest {
 
     val groq = FreeAiKeys(geminiKey = "AIzaTest", openRouterOrGroqKey = "gsk_test")
     assertTrue(groq.hasAnyKey)
+    assertTrue(groq.hasAnyAiProvider)
     assertTrue(groq.hasGeminiKey)
     assertTrue(groq.isGroqKey)
     assertEquals(2, groq.configuredCount)
+
+    val securityOnly = FreeAiKeys(safeBrowsingKey = "safe-test", virusTotalKey = "vt-test")
+    assertTrue(securityOnly.hasAnyKey)
+    assertFalse(securityOnly.hasAnyAiProvider)
   }
 
   @Test
@@ -124,6 +130,17 @@ class ExampleUnitTest {
       )
     assertNotNull(screenshotTask)
     assertEquals(DeliverableFileType.PPTX, screenshotTask?.type)
+
+    val pdf = BossFileGenerator.detectBossTask("Prepare a PDF report about renewable energy", false)
+    assertNotNull(pdf)
+    assertEquals(DeliverableFileType.PDF, pdf?.type)
+
+    val word = BossFileGenerator.detectBossTask("Write a Word document about photosynthesis", false)
+    assertNotNull(word)
+    assertEquals(DeliverableFileType.DOCX, word?.type)
+
+    val pdfHowTo = BossFileGenerator.detectBossTask("How do I create a PDF?", false)
+    assertNull(pdfHowTo)
 
     val normalQuestion =
       BossFileGenerator.detectBossTask(
@@ -186,6 +203,15 @@ class ExampleUnitTest {
       MultiAiResearchEngine.shouldExplainVisually(
         userPrompt = "How does photosynthesis work?",
         answerText = "Photosynthesis converts sunlight, water, and carbon dioxide into glucose and oxygen inside plant chloroplasts across light-dependent and Calvin cycle reactions.",
+        isBeastReport = false,
+      ),
+    )
+
+    assertTrue(DiagramChartParser.isDiagramOrChartRequest("Create a diagram of the water cycle"))
+    assertTrue(
+      MultiAiResearchEngine.shouldExplainVisually(
+        userPrompt = "Make a diagram of the water cycle",
+        answerText = "Water evaporates, condenses, and falls as precipitation.",
         isBeastReport = false,
       ),
     )

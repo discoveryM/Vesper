@@ -51,8 +51,8 @@ sealed interface AppResolutionResult {
 }
 
 /**
- * 100% on-device app & task resolver powered by PackageManager (<queries>) and AppVaultStore.
- * Never uploads installed app lists or local file URIs to any cloud endpoint.
+ * On-device app & task resolver powered by PackageManager (<queries>), AppVaultStore and
+ * PluginHubStore's explicit app allowlist. Never uploads installed app lists or local file URIs.
  */
 class SmartAppResolver(
   private val context: Context,
@@ -110,8 +110,12 @@ class SmartAppResolver(
     }
     return withContext(Dispatchers.Default) {
       val disabledPackages = appVaultStore.getDisabledPackages()
+      val explicitlyEnabledPackages =
+        com.example.data.PluginHubStore(context.applicationContext).getEnabledAppPackages()
       val allowedApps =
-        loadAllLaunchableAppsForVault(includeIcons = false).filterNot { it.packageName in disabledPackages }
+        loadAllLaunchableAppsForVault(includeIcons = false)
+          .filter { it.packageName in explicitlyEnabledPackages }
+          .filterNot { it.packageName in disabledPackages }
 
       // Step A: Natural App Name & Explicit-Verb Fuzzy Matching
       val explicitMatch =

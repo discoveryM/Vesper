@@ -27,6 +27,16 @@ enum class DeliverableFileType(
     mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     badgeLabel = "XLSX",
   ),
+  DOCX(
+    extension = "docx",
+    mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    badgeLabel = "DOCX",
+  ),
+  PDF(
+    extension = "pdf",
+    mimeType = "application/pdf",
+    badgeLabel = "PDF",
+  ),
 }
 
 @Immutable
@@ -75,6 +85,18 @@ object BossFileGenerator {
         lower.contains("portfolio") ||
         lower.contains("pitch deck")
 
+    val asksToCreateFile =
+      Regex("""^(?:(?:please|can you|could you|would you)\s+)*(?:create|make|generate|prepare|write|export|save|convert)\b""")
+        .containsMatchIn(lower)
+
+    val asksForPdf =
+      asksToCreateFile &&
+        (lower.contains("pdf") || lower.contains("as pdf"))
+
+    val asksForWordDocument =
+      asksToCreateFile &&
+        (lower.contains("docx") || lower.contains("word document") || lower.contains("word file"))
+
     val screenshotBossCue =
       hasImageAttachment &&
         (lower.contains("boss") ||
@@ -99,6 +121,18 @@ object BossFileGenerator {
         BossTaskDetection(
           type = DeliverableFileType.PPTX,
           title = extractCleanTitle(promptText, "Vesper_Executive_Deck"),
+          sourceText = promptText,
+        )
+      asksForPdf ->
+        BossTaskDetection(
+          type = DeliverableFileType.PDF,
+          title = extractCleanTitle(promptText, "Vesper_Research_Report"),
+          sourceText = promptText,
+        )
+      asksForWordDocument ->
+        BossTaskDetection(
+          type = DeliverableFileType.DOCX,
+          title = extractCleanTitle(promptText, "Vesper_Document"),
           sourceText = promptText,
         )
       else -> null
@@ -126,6 +160,24 @@ object BossFileGenerator {
             val rows = parseSpreadsheetRows(task.title.replace('_', ' '), task.sourceText, structuredBody)
             writeValidXlsx(outFile, rows)
             "${rows.size - 1} structured data rows + totals ready"
+          }
+          DeliverableFileType.DOCX -> {
+            DocumentExporter.exportResponse(
+              context = context,
+              title = task.title.replace('_', ' '),
+              bodyText = structuredBody?.takeIf { it.isNotBlank() } ?: task.sourceText,
+              format = ExportDocFormat.DOCX,
+            )
+            "Polished Word document ready"
+          }
+          DeliverableFileType.PDF -> {
+            DocumentExporter.exportResponse(
+              context = context,
+              title = task.title.replace('_', ' '),
+              bodyText = structuredBody?.takeIf { it.isNotBlank() } ?: task.sourceText,
+              format = ExportDocFormat.PDF,
+            )
+            "Formatted PDF report ready"
           }
         }
 
@@ -321,6 +373,8 @@ object BossFileGenerator {
               "create", "make", "build", "generate", "prepare", "send", "my", "boss",
               "asked", "for", "a", "an", "the", "on", "whatsapp", "instagram", "gmail",
               "screenshot", "please", "need", "me", "to", "powerpoint", "excel", "sheet",
+              "pdf", "docx", "word", "document", "report", "about", "as", "slides", "slide", "deck",
+              "presentation", "spreadsheet", "workbook", "tracker",
             )
         }
         .take(4)
@@ -335,6 +389,50 @@ object BossFileGenerator {
     sourceText: String,
     structuredBody: String?,
   ): List<SlideSpec> {
+    val slideHeading = Regex("""(?i)^#{0,3}\s*(?:slide\s*)?(\d{1,2})\s*[:.)—-]\s*(.+)$""")
+    val parsedSlides = mutableListOf<SlideSpec>()
+    var currentTitle: String? = null
+    val currentBullets = mutableListOf<String>()
+
+    fun finishSlide() {
+      val title = currentTitle ?: return
+      parsedSlides.add(
+        SlideSpec(
+          title = title.take(64),
+          bullets = currentBullets.filter { it.isNotBlank() }.take(5).ifEmpty { listOf("Key points to be confirmed") },
+        ),
+      )
+      currentTitle = null
+      currentBullets.clear()
+    }
+
+    structuredBody.orEmpty().lines().forEach { rawLine ->
+      val line = rawLine.trim()
+      val heading = slideHeading.find(line)
+      if (heading != null) {
+        finishSlide()
+        currentTitle = heading.groupValues[2].trim().ifBlank { "Slide ${heading.groupValues[1]}" }
+      } else if (currentTitle != null && line.isNotBlank()) {
+        val bullet = line
+          .replace(Regex("""^[-*•]\s*"""), "")
+          .replace(Regex("""^\d+[.)]\s*"""), "")
+          .trim()
+        if (bullet.isNotBlank() && !bullet.startsWith("|")) {
+          currentBullets.add(bullet.take(180))
+        }
+      }
+    }
+    finishSlide()
+
+    if (parsedSlides.isNotEmpty()) {
+      return listOf(
+        SlideSpec(
+          deckTitle,
+          listOf("Prepared by Vesper", "Request: ${sourceText.take(100)}"),
+        ),
+      ) + parsedSlides.take(9)
+    }
+
     val rawLines =
       structuredBody
         ?.lines()
@@ -364,6 +462,15 @@ object BossFileGenerator {
     sourceText: String,
     structuredBody: String?,
   ): List<List<String>> {
+    val tableRows =
+      structuredBody.orEmpty().lines().mapNotNull { rawLine ->
+        if (!rawLine.contains("|")) return@mapNotNull null
+        val cells = rawLine.trim().trim('|').split('|').map { it.trim() }
+        if (cells.isEmpty() || cells.all { it.matches(Regex(""":?-{3,}:?""")) }) null
+        else cells.map { it.take(100) }
+      }
+    if (tableRows.size >= 2) return tableRows.take(41)
+
     val header = listOf("Item / Workstream", "Owner", "Status", "Estimate / Value")
     val aiLines =
       structuredBody
@@ -376,16 +483,16 @@ object BossFileGenerator {
     if (aiLines.isNotEmpty()) {
       val rows = mutableListOf(header)
       aiLines.forEachIndexed { idx, line ->
-        rows.add(listOf(line.take(64), "Assigned", if (idx == 0) "In Progress" else "Planned", "${(idx + 1) * 250}"))
+        rows.add(listOf(line.take(64), "Assigned", if (idx == 0) "In Progress" else "Planned", "Estimate ${idx + 1}"))
       }
       return rows
     }
 
     return listOf(
       header,
-      listOf("$sheetTitle — Primary Deliverable", "Lead", "In Progress", "1200"),
-      listOf("Stakeholder Review (${sourceText.take(28)})", "Team", "Planned", "800"),
-      listOf("Final QA & Handoff", "Vesper", "Ready", "500"),
+      listOf("${sheetTitle} — Primary Deliverable", "Lead", "In Progress", "To estimate"),
+      listOf("Stakeholder Review (${sourceText.take(28)})", "Team", "Planned", "To estimate"),
+      listOf("Final QA & Handoff", "Vesper", "Ready", "To estimate"),
     )
   }
 
@@ -435,7 +542,7 @@ object BossFileGenerator {
 <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>
   <p:sldIdLst>$sldIdLst</p:sldIdLst>
-  <p:sldSz cx="9144000" cy="6858000" type="screen4x3"/>
+  <p:sldSz cx="12192000" cy="6858000" type="screen16x9"/>
   <p:notesSz cx="6858000" cy="9144000"/>
 </p:presentation>""",
       )

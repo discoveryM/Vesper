@@ -288,6 +288,11 @@ fun InteractiveDiagramCard(
               style = MaterialTheme.typography.labelSmall,
               color = tokens.accentSilverBlue,
             )
+            Text(
+              text = "Preview in chat · export only when needed",
+              style = MaterialTheme.typography.labelSmall,
+              color = tokens.textMuted,
+            )
           }
         }
 
@@ -316,7 +321,7 @@ fun InteractiveDiagramCard(
             modifier = Modifier.size(15.dp),
           )
           Text(
-            text = stringResource(R.string.diagram_download_png),
+            text = "Export PNG",
             style = MaterialTheme.typography.labelMedium,
             color = tokens.textPrimary,
           )

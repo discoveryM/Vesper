@@ -199,7 +199,9 @@ fun SettingsBottomSheet(
   savedMemoriesCount: Int,
   hyperModeEnabled: Boolean,
   onOpenPersonalIntelligence: () -> Unit,
+  onOpenPersonalization: () -> Unit,
   onOpenAdvancedFeatures: () -> Unit,
+  onOpenPluginHub: () -> Unit,
   onOpenVolumeShortcutPopup: () -> Unit,
   onOpenVaultApps: () -> Unit,
   onOpenHelpSupport: () -> Unit,
@@ -261,6 +263,19 @@ fun SettingsBottomSheet(
       )
 
       SettingsActionRow(
+        icon = Icons.Outlined.Settings,
+        title = "Personalization",
+        subtitle = "Choose Vesper's personality, tone and response style",
+        statusBadge = "CUSTOMIZE",
+        statusActive = false,
+        testTag = "settings_personalization_row",
+        onClick = {
+          onDismiss()
+          onOpenPersonalization()
+        },
+      )
+
+      SettingsActionRow(
         icon = Icons.Outlined.Bolt,
         title = stringResource(R.string.settings_advanced_features_title),
         subtitle = stringResource(R.string.settings_advanced_features_subtitle),
@@ -270,6 +285,19 @@ fun SettingsBottomSheet(
         onClick = {
           onDismiss()
           onOpenAdvancedFeatures()
+        },
+      )
+
+      SettingsActionRow(
+        icon = Icons.Outlined.Apps,
+        title = "Plugin Hub",
+        subtitle = "Manage AI services, websites and installed apps",
+        statusBadge = "MANAGE",
+        statusActive = false,
+        testTag = "settings_plugin_hub_row",
+        onClick = {
+          onDismiss()
+          onOpenPluginHub()
         },
       )
 
