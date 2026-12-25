@@ -27,6 +27,16 @@ enum class DeliverableFileType(
     mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     badgeLabel = "XLSX",
   ),
+  DOCX(
+    extension = "docx",
+    mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    badgeLabel = "DOCX",
+  ),
+  PDF(
+    extension = "pdf",
+    mimeType = "application/pdf",
+    badgeLabel = "PDF",
+  ),
 }
 
 @Immutable
@@ -75,6 +85,21 @@ object BossFileGenerator {
         lower.contains("portfolio") ||
         lower.contains("pitch deck")
 
+    val asksForPdf =
+      lower.contains(".pdf") ||
+        lower.contains(" pdf ") ||
+        lower.startsWith("pdf ") ||
+        lower.endsWith(" as pdf")
+
+    val asksForWordDocument =
+      lower.contains(".docx") ||
+        lower.contains("docx") ||
+        lower.contains("word document") ||
+        lower.contains("word file") ||
+        lower.contains("make a document") ||
+        lower.contains("create a document") ||
+        lower.contains("write a document")
+
     val screenshotBossCue =
       hasImageAttachment &&
         (lower.contains("boss") ||
@@ -99,6 +124,18 @@ object BossFileGenerator {
         BossTaskDetection(
           type = DeliverableFileType.PPTX,
           title = extractCleanTitle(promptText, "Vesper_Executive_Deck"),
+          sourceText = promptText,
+        )
+      asksForPdf ->
+        BossTaskDetection(
+          type = DeliverableFileType.PDF,
+          title = extractCleanTitle(promptText, "Vesper_Research_Report"),
+          sourceText = promptText,
+        )
+      asksForWordDocument ->
+        BossTaskDetection(
+          type = DeliverableFileType.DOCX,
+          title = extractCleanTitle(promptText, "Vesper_Document"),
           sourceText = promptText,
         )
       else -> null
@@ -126,6 +163,24 @@ object BossFileGenerator {
             val rows = parseSpreadsheetRows(task.title.replace('_', ' '), task.sourceText, structuredBody)
             writeValidXlsx(outFile, rows)
             "${rows.size - 1} structured data rows + totals ready"
+          }
+          DeliverableFileType.DOCX -> {
+            DocumentExporter.exportResponse(
+              context = context,
+              title = task.title.replace('_', ' '),
+              bodyText = structuredBody?.takeIf { it.isNotBlank() } ?: task.sourceText,
+              format = ExportDocFormat.DOCX,
+            )
+            "Polished Word document ready"
+          }
+          DeliverableFileType.PDF -> {
+            DocumentExporter.exportResponse(
+              context = context,
+              title = task.title.replace('_', ' '),
+              bodyText = structuredBody?.takeIf { it.isNotBlank() } ?: task.sourceText,
+              format = ExportDocFormat.PDF,
+            )
+            "Formatted PDF report ready"
           }
         }
 
