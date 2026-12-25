@@ -1,6 +1,5 @@
 package com.example.ui.home
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -28,6 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -157,8 +156,11 @@ fun PluginHubSheet(
   val appVaultStore = remember(context) { AppVaultStore(context.applicationContext) }
   val resolver = remember(context) { SmartAppResolver(context.applicationContext, appVaultStore) }
   val enabledPlugins by pluginStore.enabledPluginIds.collectAsState(initial = emptySet())
+  val customWebsites by pluginStore.customWebsites.collectAsState(initial = emptySet())
   val disabledPackages by appVaultStore.disabledPackagesFlow.collectAsState(initial = emptySet())
   var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
+  var customWebsiteInput by remember { mutableStateOf("") }
+  var customWebsiteError by remember { mutableStateOf<String?>(null) }
   var pendingLaunch by remember { mutableStateOf<PendingPluginLaunch?>(null) }
 
   LaunchedEffect(resolver) {
@@ -249,6 +251,66 @@ fun PluginHubSheet(
             onOpenApp = { matchingApp?.let(::requestAppLaunch) },
             onOpenWeb = { requestWebsiteLaunch(plugin) },
           )
+        }
+      }
+
+      HorizontalDivider(color = tokens.hairlineBorder)
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("YOUR WEBSITES", style = MaterialTheme.typography.labelMedium, color = tokens.accentSilverBlue)
+        Text(
+          "Add any HTTPS website as a personal Vesper shortcut. It opens in your browser; it does not grant the site access to Vesper data.",
+          style = MaterialTheme.typography.bodySmall,
+          color = tokens.textSecondary,
+        )
+        OutlinedTextField(
+          value = customWebsiteInput,
+          onValueChange = {
+            customWebsiteInput = it
+            customWebsiteError = null
+          },
+          modifier = Modifier.fillMaxWidth(),
+          singleLine = true,
+          label = { Text("Website URL") },
+          placeholder = { Text("https://example.com") },
+        )
+        customWebsiteError?.let {
+          Text(it, color = tokens.errorText, style = MaterialTheme.typography.bodySmall)
+        }
+        Button(
+          onClick = {
+            scope.launch {
+              val saved = pluginStore.addCustomWebsite(customWebsiteInput)
+              if (saved) customWebsiteInput = "" else customWebsiteError = "Enter a valid HTTPS website address."
+            }
+          },
+          enabled = customWebsiteInput.isNotBlank(),
+          colors = ButtonDefaults.buttonColors(containerColor = tokens.accentSilverBlue),
+          modifier = Modifier.fillMaxWidth(),
+        ) { Text("Add website") }
+        customWebsites.sorted().forEach { url ->
+          val id = "custom_${url.hashCode()}"
+          val customEntry = PluginCatalogEntry(
+            id = id,
+            name = Uri.parse(url).host ?: url,
+            category = "Your website",
+            description = url,
+            website = url,
+            permissionNote = "Vesper will open this website in your browser. Sign in and choose an account on that website.",
+          )
+          PluginCatalogRow(
+            plugin = customEntry,
+            enabled = id in enabledPlugins,
+            installedApp = null,
+            onEnabledChange = { checked ->
+              scope.launch { pluginStore.setPluginEnabled(id, checked) }
+            },
+            onOpenApp = {},
+            onOpenWeb = { requestWebsiteLaunch(customEntry) },
+          )
+          TextButton(
+            onClick = { scope.launch { pluginStore.removeCustomWebsite(url) } },
+            modifier = Modifier.align(Alignment.End),
+          ) { Text("Remove website") }
         }
       }
 
