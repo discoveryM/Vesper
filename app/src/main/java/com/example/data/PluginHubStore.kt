@@ -48,7 +48,8 @@ class PluginHubStore(private val context: Context) {
     }
     val normalized = if (input.startsWith("https://", ignoreCase = true)) input else "https://$input"
     val uri = Uri.parse(normalized)
-    if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.host.contains(" ")) return false
+    val host = uri.host ?: return false
+    if (uri.scheme != "https" || host.isBlank() || host.contains(" ")) return false
     context.pluginHubDataStore.edit { prefs ->
       prefs[customWebsitesKey] = (prefs[customWebsitesKey] ?: emptySet()) + normalized
     }
