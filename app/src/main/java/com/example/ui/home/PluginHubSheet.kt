@@ -157,6 +157,7 @@ fun PluginHubSheet(
   val resolver = remember(context) { SmartAppResolver(context.applicationContext, appVaultStore) }
   val enabledPlugins by pluginStore.enabledPluginIds.collectAsState(initial = emptySet())
   val customWebsites by pluginStore.customWebsites.collectAsState(initial = emptySet())
+  val enabledAppPackages by pluginStore.enabledAppPackages.collectAsState(initial = emptySet())
   val disabledPackages by appVaultStore.disabledPackagesFlow.collectAsState(initial = emptySet())
   var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
   var customWebsiteInput by remember { mutableStateOf("") }
@@ -246,6 +247,9 @@ fun PluginHubSheet(
             plugin = plugin,
             enabled = enabled,
             installedApp = matchingApp,
+            installedAppAllowed = matchingApp != null &&
+              matchingApp.packageName in enabledAppPackages &&
+              matchingApp.packageName !in disabledPackages,
             onEnabledChange = { checked ->
               scope.launch { pluginStore.setPluginEnabled(plugin.id, checked) }
             },
@@ -337,12 +341,16 @@ fun PluginHubSheet(
       installedApps
         .filter { it.label.contains(installedAppQuery, ignoreCase = true) }
         .forEach { app ->
-        val appEnabled = app.packageName !in disabledPackages
+        val appEnabled = app.packageName in enabledAppPackages && app.packageName !in disabledPackages
         InstalledAppRow(
           app = app,
           enabled = appEnabled,
+          blocked = app.packageName in disabledPackages,
           onEnabledChange = { checked ->
-            scope.launch { appVaultStore.setAppEnabled(app.packageName, checked) }
+            scope.launch {
+              pluginStore.setAppPackageEnabled(app.packageName, checked)
+              if (checked) appVaultStore.setAppEnabled(app.packageName, true)
+            }
           },
           onOpen = { if (appEnabled) requestAppLaunch(app) },
         )
@@ -385,6 +393,7 @@ private fun PluginCatalogRow(
   plugin: PluginCatalogEntry,
   enabled: Boolean,
   installedApp: InstalledAppInfo?,
+  installedAppAllowed: Boolean = false,
   onEnabledChange: (Boolean) -> Unit,
   onOpenApp: () -> Unit,
   onOpenWeb: () -> Unit,
@@ -415,7 +424,7 @@ private fun PluginCatalogRow(
       if (installedApp != null) {
         OutlinedButton(
           onClick = onOpenApp,
-          enabled = enabled,
+          enabled = enabled && installedAppAllowed,
           modifier = Modifier.weight(1f),
           contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 7.dp),
         ) { Text("Open app", maxLines = 1) }
@@ -435,6 +444,7 @@ private fun PluginCatalogRow(
 private fun InstalledAppRow(
   app: InstalledAppInfo,
   enabled: Boolean,
+  blocked: Boolean,
   onEnabledChange: (Boolean) -> Unit,
   onOpen: () -> Unit,
 ) {
@@ -458,7 +468,15 @@ private fun InstalledAppRow(
     }
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(app.label, style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      Text(if (enabled) "Allowed" else "Blocked in Vesper", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+      Text(
+        when {
+          blocked -> "Blocked in App Vault"
+          enabled -> "Permission granted"
+          else -> "Permission needed"
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = if (enabled) tokens.statusGreen else tokens.textMuted,
+      )
     }
     Switch(checked = enabled, onCheckedChange = onEnabledChange)
     TextButton(onClick = onOpen, enabled = enabled) { Text("Open") }
