@@ -211,6 +211,7 @@ fun HomeScreen(
   var showSettingsSheet by remember { mutableStateOf(false) }
   var showPluginHubSheet by remember { mutableStateOf(false) }
   var showPersonalIntelligenceSheet by remember { mutableStateOf(false) }
+  var showPersonalizationSheet by remember { mutableStateOf(false) }
   var inspectingSavedMemoryMessage by remember { mutableStateOf<ChatMessage?>(null) }
   var showAdvancedFeaturesSheet by remember { mutableStateOf(false) }
   var showHelpSupportSheet by remember { mutableStateOf(false) }
@@ -755,6 +756,7 @@ fun HomeScreen(
       savedMemoriesCount = uiState.personalIntelligencePrefs.memories.size,
       hyperModeEnabled = uiState.hyperModePrefs.hyperModeEnabled,
       onOpenPersonalIntelligence = { showPersonalIntelligenceSheet = true },
+      onOpenPersonalization = { showPersonalizationSheet = true },
       onOpenPluginHub = { showPluginHubSheet = true },
       onOpenAdvancedFeatures = {
         isAccessibilityActive = isVesperAccessibilityEnabled(context)
@@ -778,6 +780,14 @@ fun HomeScreen(
   if (showHelpSupportSheet) {
     HelpSupportSheet(
       onDismiss = { showHelpSupportSheet = false },
+    )
+  }
+
+  if (showPersonalizationSheet) {
+    PersonalizationSheet(
+      prefs = uiState.personalizationPrefs,
+      onUpdate = viewModel::updatePersonalization,
+      onDismiss = { showPersonalizationSheet = false },
     )
   }
 
