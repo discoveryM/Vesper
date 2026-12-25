@@ -116,6 +116,7 @@ dependencies {
   implementation(libs.googleid)
   implementation(libs.androidx.security.crypto)
   implementation(libs.androidx.biometric)
+  implementation(libs.appauth)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
