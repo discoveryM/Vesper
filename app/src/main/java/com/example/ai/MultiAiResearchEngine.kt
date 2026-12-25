@@ -312,6 +312,7 @@ class MultiAiResearchEngine(
         askBeastFourAngle(
           plainTextQuestion = sanitizedQuestion,
           onProgress = onBeastProgress,
+          onLiveStatus = onLiveStatus,
           personalContext = personalContext,
           isVoiceMode = isVoiceMode,
           voiceLanguageHint = voiceLanguageHint,
@@ -327,6 +328,7 @@ class MultiAiResearchEngine(
   suspend fun askBeastFourAngle(
     plainTextQuestion: String,
     onProgress: (BeastStepProgress) -> Unit,
+    onLiveStatus: (String) -> Unit = {},
     personalContext: String = "",
     isVoiceMode: Boolean = false,
     voiceLanguageHint: String? = null,
@@ -832,6 +834,7 @@ class MultiAiResearchEngine(
         return askBeastFourAngle(
           plainTextQuestion = question,
           onProgress = onBeastProgress,
+          onLiveStatus = onLiveStatus,
           personalContext = personalContext,
           isVoiceMode = isVoiceMode,
           voiceLanguageHint = voiceLanguageHint,
