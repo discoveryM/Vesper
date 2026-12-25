@@ -31,6 +31,8 @@ import com.example.data.KnowledgeVaultStore
 import com.example.data.PersonalIntelligencePrefs
 import com.example.data.PersonalIntelligenceStore
 import com.example.data.PersonalMemoryFact
+import com.example.data.VesperPersonalizationPrefs
+import com.example.data.VesperPersonalizationStore
 import com.example.data.SmartClipboardClassifier
 import com.example.data.SmartClipboardSuggestion
 import com.example.data.TaskNoteItem
@@ -170,6 +172,7 @@ data class HomeUiState(
   val hyperModePrefs: HyperModePrefs = HyperModePrefs(),
   val showHyperBanner: Boolean = false,
   val personalIntelligencePrefs: PersonalIntelligencePrefs = PersonalIntelligencePrefs(),
+  val personalizationPrefs: VesperPersonalizationPrefs = VesperPersonalizationPrefs(),
   val voiceLanguage: VoiceLanguageOption = VoiceLanguageOption.AUTO_DETECT,
   val isOnline: Boolean = true,
   val queuedOfflineCommands: List<QueuedOfflineCommand> = emptyList(),
@@ -192,6 +195,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
   private val keysStore = FreeAiKeysStore(appContext)
   private val hyperModeStore = HyperModeStore(appContext)
   private val personalIntelligenceStore = PersonalIntelligenceStore(appContext)
+  private val personalizationStore = VesperPersonalizationStore(appContext)
   private val knowledgeVaultStore = KnowledgeVaultStore(appContext)
   private val tasksNotesStore = TasksNotesStore(appContext)
   private val passwordVault = LocalPasswordVault(appContext)
@@ -283,6 +287,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       personalIntelligenceStore.prefsFlow.collect { piPrefs ->
         _uiState.update { it.copy(personalIntelligencePrefs = piPrefs) }
+      }
+    }
+    viewModelScope.launch {
+      personalizationStore.prefsFlow.collect { prefs ->
+        _uiState.update { it.copy(personalizationPrefs = prefs) }
       }
     }
     viewModelScope.launch {
@@ -547,8 +556,20 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val kvPrefsSnapshot = state.knowledgeVaultPrefs
     val (vaultContext, citedVaultDocs) =
       KnowledgeVaultStore.buildVaultSearchContext(kvPrefsSnapshot, promptText)
+    val personalization = state.personalizationPrefs
+    val personalizationInstructions = buildString {
+      append("Response preferences: personality=${personalization.personality}; length=${personalization.responseLength}; tone=${personalization.tone}; language=${personalization.language}. ")
+      if (personalization.useEmojis) append("Use emojis occasionally where natural. ")
+      if (personalization.suggestNextSteps) append("Offer a relevant next step when it genuinely helps. ")
+      if (personalization.customInstructions.isNotBlank()) {
+        append("User's custom response instructions: ")
+        append(personalization.customInstructions.take(1200))
+      }
+    }
     val combinedPersonalContext =
-      listOf(personalContext, vaultContext).filter { it.isNotBlank() }.joinToString("\n\n")
+      listOf(personalContext, vaultContext, personalizationInstructions)
+        .filter { it.isNotBlank() }
+        .joinToString("\n\n")
     val isQuizRequest = attachment == null && QuizParser.isQuizRequest(promptText)
 
     activeRequestJob?.cancel()
@@ -1527,6 +1548,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         lower.contains("dms") ||
         lower.contains("inbox")
     return asksToRead && mentionsSource
+  }
+
+  fun updatePersonalization(prefs: VesperPersonalizationPrefs) {
+    viewModelScope.launch {
+      personalizationStore.update { prefs }
+    }
   }
 
   fun togglePersonalIntelligence(enabled: Boolean) {
