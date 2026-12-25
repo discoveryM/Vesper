@@ -85,20 +85,17 @@ object BossFileGenerator {
         lower.contains("portfolio") ||
         lower.contains("pitch deck")
 
+    val asksToCreateFile =
+      listOf("create", "make", "generate", "prepare", "write", "export", "save", "convert")
+        .any { lower.contains(it) }
+
     val asksForPdf =
-      lower.contains(".pdf") ||
-        lower.contains(" pdf ") ||
-        lower.startsWith("pdf ") ||
-        lower.endsWith(" as pdf")
+      asksToCreateFile &&
+        (lower.contains("pdf") || lower.contains("as pdf"))
 
     val asksForWordDocument =
-      lower.contains(".docx") ||
-        lower.contains("docx") ||
-        lower.contains("word document") ||
-        lower.contains("word file") ||
-        lower.contains("make a document") ||
-        lower.contains("create a document") ||
-        lower.contains("write a document")
+      asksToCreateFile &&
+        (lower.contains("docx") || lower.contains("word document") || lower.contains("word file"))
 
     val screenshotBossCue =
       hasImageAttachment &&
