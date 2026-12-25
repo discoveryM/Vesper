@@ -86,7 +86,7 @@ object BossFileGenerator {
         lower.contains("pitch deck")
 
     val asksToCreateFile =
-      Regex("""^(?:(?:please|can you|could you|would you)\\s+)*(?:create|make|generate|prepare|write|export|save|convert)\\b""")
+      Regex("""^(?:(?:please|can you|could you|would you)\s+)*(?:create|make|generate|prepare|write|export|save|convert)\b""")
         .containsMatchIn(lower)
 
     val asksForPdf =
