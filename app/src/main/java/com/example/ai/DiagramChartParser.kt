@@ -60,6 +60,12 @@ object DiagramChartParser {
     val lower = promptText.lowercase()
     return lower.contains("flowchart") ||
       lower.contains("flow chart") ||
+      lower.contains("make a diagram") ||
+      lower.contains("create a diagram") ||
+      lower.contains("generate a diagram") ||
+      lower.contains("draw diagram") ||
+      lower.contains("diagram of") ||
+      lower.contains("diagram showing") ||
       lower.contains("mind map") ||
       lower.contains("mindmap") ||
       lower.contains("system diagram") ||
