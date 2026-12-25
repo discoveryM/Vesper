@@ -24,11 +24,11 @@ data class FreeAiKeys(
   val hasVirusTotalKey: Boolean get() = virusTotalKey.isNotBlank()
   val hasCloudflareKey: Boolean
     get() = cloudflareAccountId.isNotBlank() && cloudflareApiToken.isNotBlank()
+  val hasAnyAiProvider: Boolean
+    get() = hasGeminiKey || hasOpenRouterOrGroqKey || hasCloudflareKey
   val hasAnyKey: Boolean
     get() =
-      hasGeminiKey ||
-        hasOpenRouterOrGroqKey ||
-        hasCloudflareKey ||
+      hasAnyAiProvider ||
         hasSafeBrowsingKey ||
         hasVirusTotalKey
   val configuredCount: Int
