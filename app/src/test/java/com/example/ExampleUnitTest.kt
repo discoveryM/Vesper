@@ -139,6 +139,9 @@ class ExampleUnitTest {
     assertNotNull(word)
     assertEquals(DeliverableFileType.DOCX, word?.type)
 
+    val pdfHowTo = BossFileGenerator.detectBossTask("How do I create a PDF?", false)
+    assertNull(pdfHowTo)
+
     val normalQuestion =
       BossFileGenerator.detectBossTask(
         promptText = "Compare Rust and Zig memory safety",
