@@ -209,6 +209,7 @@ fun HomeScreen(
   var showAttachmentSheet by remember { mutableStateOf(false) }
   var showVaultAppsSheet by remember { mutableStateOf(false) }
   var showSettingsSheet by remember { mutableStateOf(false) }
+  var showPluginHubSheet by remember { mutableStateOf(false) }
   var showPersonalIntelligenceSheet by remember { mutableStateOf(false) }
   var inspectingSavedMemoryMessage by remember { mutableStateOf<ChatMessage?>(null) }
   var showAdvancedFeaturesSheet by remember { mutableStateOf(false) }
@@ -754,6 +755,7 @@ fun HomeScreen(
       savedMemoriesCount = uiState.personalIntelligencePrefs.memories.size,
       hyperModeEnabled = uiState.hyperModePrefs.hyperModeEnabled,
       onOpenPersonalIntelligence = { showPersonalIntelligenceSheet = true },
+      onOpenPluginHub = { showPluginHubSheet = true },
       onOpenAdvancedFeatures = {
         isAccessibilityActive = isVesperAccessibilityEnabled(context)
         isNotificationAccessActive = isNotificationAccessEnabled(context)
@@ -764,6 +766,12 @@ fun HomeScreen(
       onOpenVaultApps = { showVaultAppsSheet = true },
       onOpenHelpSupport = { showHelpSupportSheet = true },
       onDismiss = { showSettingsSheet = false },
+    )
+  }
+
+  if (showPluginHubSheet) {
+    PluginHubSheet(
+      onDismiss = { showPluginHubSheet = false },
     )
   }
 
