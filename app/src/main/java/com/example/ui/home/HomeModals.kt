@@ -200,6 +200,7 @@ fun SettingsBottomSheet(
   hyperModeEnabled: Boolean,
   onOpenPersonalIntelligence: () -> Unit,
   onOpenAdvancedFeatures: () -> Unit,
+  onOpenPluginHub: () -> Unit,
   onOpenVolumeShortcutPopup: () -> Unit,
   onOpenVaultApps: () -> Unit,
   onOpenHelpSupport: () -> Unit,
@@ -270,6 +271,19 @@ fun SettingsBottomSheet(
         onClick = {
           onDismiss()
           onOpenAdvancedFeatures()
+        },
+      )
+
+      SettingsActionRow(
+        icon = Icons.Outlined.Apps,
+        title = "Plugin Hub",
+        subtitle = "Manage AI services, websites and installed apps",
+        statusBadge = "MANAGE",
+        statusActive = false,
+        testTag = "settings_plugin_hub_row",
+        onClick = {
+          onDismiss()
+          onOpenPluginHub()
         },
       )
 
