@@ -104,7 +104,7 @@ class ExampleRobolectricTest {
       )
     assertEquals(false, option.filterByAuthorizedAccounts)
     assertEquals(false, option.autoSelectEnabled)
-    assertEquals("12345-web.apps.googleusercontent.com", option.serverClientId)
+    assertEquals("99999-default.apps.googleusercontent.com", option.serverClientId)
   }
 
   @Test
