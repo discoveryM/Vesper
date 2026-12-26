@@ -35,7 +35,24 @@ import com.example.ui.auth.UserSessionStore
 import com.example.ui.home.HomeScreen
 import com.example.ui.theme.VesperTheme
 import com.example.ui.theme.VesperTokens
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.launch
+
+private suspend fun FirebaseAuth.awaitCurrentUid(): String? =
+  suspendCancellableCoroutine { continuation ->
+    val listener =
+      object : FirebaseAuth.AuthStateListener {
+        override fun onAuthStateChanged(auth: FirebaseAuth) {
+          if (continuation.isActive) {
+            continuation.resume(auth.currentUser?.uid)
+            auth.removeAuthStateListener(this)
+          }
+        }
+      }
+    addAuthStateListener(listener)
+    continuation.invokeOnCancellation { removeAuthStateListener(listener) }
+  }
 
 class MainActivity : FragmentActivity() {
 
@@ -95,7 +112,7 @@ private fun VesperAppRoot(
       val firebaseAuth = runCatching { FirebaseAuth.getInstance() }.getOrNull()
       // If Firebase config is absent, preserve the existing local session and its local history.
       // Once Firebase is configured, require the persisted profile to match the live Auth user.
-      if (firebaseAuth != null && firebaseAuth.currentUser?.uid != profile.uid) {
+      if (firebaseAuth != null && firebaseAuth.awaitCurrentUid() != profile.uid) {
         sessionStore.clearSession()
       }
     }
