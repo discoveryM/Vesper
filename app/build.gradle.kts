@@ -109,6 +109,7 @@ dependencies {
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
+  implementation(libs.firebase.auth)
 
   // Google Sign-In via Jetpack Credential Manager (no Firebase Auth required)
   implementation(libs.androidx.credentials)
