@@ -324,13 +324,6 @@ fun LoginScreen(
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
         ) {
           val googleIdCredential = GoogleIdTokenCredential.createFrom(credential.data)
-          val firstName =
-            googleIdCredential.givenName?.takeIf { it.isNotBlank() }
-              ?: googleIdCredential.displayName
-                ?.trim()
-                ?.substringBefore(" ")
-                ?.takeIf { it.isNotBlank() }
-              ?: "Friend"
           val firebaseCredential = GoogleAuthProvider.getCredential(googleIdCredential.idToken, null)
           val firebaseUser =
             FirebaseAuth.getInstance().signInWithCredential(firebaseCredential).awaitResult().user
