@@ -82,10 +82,7 @@ class ExampleRobolectricTest {
         buildConfigWebClientId = "YOUR_GOOGLE_WEB_CLIENT_ID",
         defaultWebClientIdRes = "99999-default.apps.googleusercontent.com",
       )
-    assertEquals(
-      "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com",
-      fallbackToUserClientId,
-    )
+    assertEquals("99999-default.apps.googleusercontent.com", fallbackToUserClientId)
     assertEquals(
       listOf(
         "99999-default.apps.googleusercontent.com",
