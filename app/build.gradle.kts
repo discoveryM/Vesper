@@ -20,6 +20,18 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Credential Manager requires the OAuth Web client ID as the server client ID.
+    // Supply it via -PGOOGLE_WEB_CLIENT_ID=... or the GOOGLE_WEB_CLIENT_ID environment variable.
+    val googleWebClientId =
+      providers.gradleProperty("GOOGLE_WEB_CLIENT_ID")
+        .orElse(providers.environmentVariable("GOOGLE_WEB_CLIENT_ID"))
+        .getOrElse("")
+    buildConfigField(
+      "String",
+      "GOOGLE_WEB_CLIENT_ID",
+      "\"${googleWebClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+    )
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
