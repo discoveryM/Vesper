@@ -1,0 +1,11 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Vesper stores each signed-in account's chat history beneath users/{uid}/chats.
+    // Users can access only documents whose path UID matches their Firebase Auth UID.
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}
