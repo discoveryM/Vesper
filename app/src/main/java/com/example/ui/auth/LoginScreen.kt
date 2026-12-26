@@ -848,9 +848,11 @@ internal fun resolveCandidateWebClientIds(
   defaultWebClientIdRes: String,
 ): List<String> =
   listOf(
+    // The generated resource belongs to the Firebase project bundled with this APK.
+    // Prefer it over a separately configured secret that could belong to another project.
+    defaultWebClientIdRes.trim(),
     buildConfigWebClientId.trim(),
     FALLBACK_USER_WEB_CLIENT_ID,
-    defaultWebClientIdRes.trim(),
   )
     .filter { it.isValidWebClientId() }
     .distinct()
