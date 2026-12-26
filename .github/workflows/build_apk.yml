@@ -3,6 +3,8 @@ name: Build Vesper APK & Get SHA-1
 on:
   push:
     branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
   workflow_dispatch:
 
 jobs:
@@ -24,23 +26,38 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Restore stable Debug Keystore cache
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: vesper-debug-keystore-v1
+
       - name: Prepare Debug Keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
-          else
+          elif [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "Using cached stable debug keystore"
           fi
 
       - name: Print Package Name & SHA-1 Fingerprint
         run: gradle signingReport
 
-      - name: Restore google-services.json if configured in GitHub Secrets
+      - name: Restore and validate Firebase configuration
         env:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
             echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+            test -s app/google-services.json
+            grep -q '"package_name"[[:space:]]*:[[:space:]]*"com.discoverym.vesper"' app/google-services.json || {
+              echo "::error::google-services.json does not contain package com.discoverym.vesper"
+              exit 1
+            }
+          elif [ ! -f app/google-services.json ]; then
+            echo "::warning::GOOGLE_SERVICES_JSON_B64 is missing. Firebase Google/Phone sign-in cannot work in this APK until a matching Firebase google-services.json is configured."
           fi
 
       - name: Inject optional CI API keys from GitHub Secrets
