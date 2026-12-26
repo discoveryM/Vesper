@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.configureAppCheck
+import com.google.firebase.auth.FirebaseAuth
 import com.example.overlay.EXTRA_VOICE_COMMAND
 import com.example.ui.auth.LoginScreen
 import com.example.ui.auth.UserProfile
@@ -84,6 +86,18 @@ private fun VesperAppRoot(
     sessionStore.userProfileFlow.collectAsStateWithLifecycle(initialValue = null)
   val coroutineScope = rememberCoroutineScope()
   val tokens = VesperTokens.colors
+
+  // Older Vesper versions stored a Google profile locally without a Firebase Auth session.
+  // Require a matching Firebase UID before entering the account-backed app.
+  LaunchedEffect(userProfile) {
+    val profile = userProfile
+    if (profile != null && !profile.isGuest) {
+      val firebaseUid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
+      if (firebaseUid.isNullOrBlank() || firebaseUid != profile.uid) {
+        sessionStore.clearSession()
+      }
+    }
+  }
 
   Box(
     modifier = Modifier.fillMaxSize().background(tokens.canvasBackground),
