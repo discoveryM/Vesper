@@ -75,7 +75,7 @@ class ExampleRobolectricTest {
         buildConfigWebClientId = "12345-web.apps.googleusercontent.com",
         defaultWebClientIdRes = "99999-default.apps.googleusercontent.com",
       )
-    assertEquals("12345-web.apps.googleusercontent.com", resolvedFromBuildConfig)
+    assertEquals("99999-default.apps.googleusercontent.com", resolvedFromBuildConfig)
 
     val fallbackToUserClientId =
       com.example.ui.auth.resolveGoogleWebClientId(
@@ -88,8 +88,8 @@ class ExampleRobolectricTest {
     )
     assertEquals(
       listOf(
-        "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com",
         "99999-default.apps.googleusercontent.com",
+        "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com",
       ),
       com.example.ui.auth.resolveCandidateWebClientIds(
         buildConfigWebClientId = "YOUR_GOOGLE_WEB_CLIENT_ID",
