@@ -448,14 +448,14 @@ class ExampleUnitTest {
     val resClientId = "129269057589-r1cgsnh5pemro34u922bd841c2o3a202.apps.googleusercontent.com"
 
     assertEquals(
-      listOf(userClientId, resClientId),
+      listOf(resClientId, userClientId),
       resolveCandidateWebClientIds(
         buildConfigWebClientId = "YOUR_GOOGLE_WEB_CLIENT_ID",
         defaultWebClientIdRes = resClientId,
       ),
     )
     assertEquals(
-      userClientId,
+      resClientId,
       resolveGoogleWebClientId(
         buildConfigWebClientId = "YOUR_GOOGLE_WEB_CLIENT_ID",
         defaultWebClientIdRes = resClientId,
@@ -464,7 +464,7 @@ class ExampleUnitTest {
 
     val customBuildConfig = "999999999999-custom.apps.googleusercontent.com"
     assertEquals(
-      listOf(customBuildConfig, userClientId, resClientId),
+      listOf(resClientId, customBuildConfig, userClientId),
       resolveCandidateWebClientIds(
         buildConfigWebClientId = customBuildConfig,
         defaultWebClientIdRes = resClientId,

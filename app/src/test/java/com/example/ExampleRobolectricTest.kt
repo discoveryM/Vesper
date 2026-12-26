@@ -75,21 +75,18 @@ class ExampleRobolectricTest {
         buildConfigWebClientId = "12345-web.apps.googleusercontent.com",
         defaultWebClientIdRes = "99999-default.apps.googleusercontent.com",
       )
-    assertEquals("12345-web.apps.googleusercontent.com", resolvedFromBuildConfig)
+    assertEquals("99999-default.apps.googleusercontent.com", resolvedFromBuildConfig)
 
     val fallbackToUserClientId =
       com.example.ui.auth.resolveGoogleWebClientId(
         buildConfigWebClientId = "YOUR_GOOGLE_WEB_CLIENT_ID",
         defaultWebClientIdRes = "99999-default.apps.googleusercontent.com",
       )
-    assertEquals(
-      "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com",
-      fallbackToUserClientId,
-    )
+    assertEquals("99999-default.apps.googleusercontent.com", fallbackToUserClientId)
     assertEquals(
       listOf(
-        "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com",
         "99999-default.apps.googleusercontent.com",
+        "276840083192-n4hertreb9tssoaso75iu3d0nhgqlmuq.apps.googleusercontent.com",
       ),
       com.example.ui.auth.resolveCandidateWebClientIds(
         buildConfigWebClientId = "YOUR_GOOGLE_WEB_CLIENT_ID",
@@ -104,7 +101,7 @@ class ExampleRobolectricTest {
       )
     assertEquals(false, option.filterByAuthorizedAccounts)
     assertEquals(false, option.autoSelectEnabled)
-    assertEquals("12345-web.apps.googleusercontent.com", option.serverClientId)
+    assertEquals("99999-default.apps.googleusercontent.com", option.serverClientId)
   }
 
   @Test

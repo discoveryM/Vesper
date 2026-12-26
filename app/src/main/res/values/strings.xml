@@ -10,6 +10,10 @@
     <string name="login_web_client_id_hint">Configure GOOGLE_WEB_CLIENT_ID in Secrets (or default_web_client_id in google-services.json) for Google Sign-In, or tap Continue as Guest.</string>
     <string name="login_copy_sha1">Copy APK SHA-1</string>
     <string name="login_sha1_copied">SHA-1 copied</string>
+    <string name="login_phone_number">Phone number (with country code)</string>
+    <string name="login_otp_code">6-digit verification code</string>
+    <string name="login_send_code">Continue with phone</string>
+    <string name="login_verify_code">Verify code</string>
 
     <!-- Top Bar & Multi-LLM Model Selector -->
     <string name="cd_open_navigation_drawer">Open navigation drawer</string>
