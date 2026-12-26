@@ -43,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -70,6 +71,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
@@ -91,6 +94,10 @@ import com.example.ui.theme.VesperTheme
 import com.example.ui.theme.VesperTokens
 import com.example.ui.theme.hairlineBorder
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.PhoneAuthOptions
+import com.google.firebase.auth.PhoneAuthProvider
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
@@ -98,6 +105,7 @@ import java.security.SecureRandom
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 
 private val Context.vesperSessionDataStore: DataStore<Preferences> by
   preferencesDataStore(name = "vesper_user_session")
@@ -109,6 +117,7 @@ data class UserProfile(
   val profilePictureUri: String? = null,
   val isGuest: Boolean = false,
   val uid: String = "",
+  val phoneNumber: String? = null,
 ) {
   val accountKey: String
     get() =
@@ -128,6 +137,7 @@ class UserSessionStore(private val context: Context) {
     val PROFILE_URI = stringPreferencesKey("profile_picture_uri")
     val IS_GUEST = booleanPreferencesKey("is_guest")
     val UID = stringPreferencesKey("uid")
+    val PHONE_NUMBER = stringPreferencesKey("phone_number")
   }
 
   val userProfileFlow: Flow<UserProfile?> =
@@ -142,6 +152,7 @@ class UserSessionStore(private val context: Context) {
           profilePictureUri = prefs[Keys.PROFILE_URI],
           isGuest = guest,
           uid = if (guest) "guest" else prefs[Keys.UID].orEmpty(),
+          phoneNumber = prefs[Keys.PHONE_NUMBER],
         )
       }
     }
@@ -158,6 +169,7 @@ class UserSessionStore(private val context: Context) {
       }
       prefs[Keys.IS_GUEST] = profile.isGuest
       if (profile.uid.isNotBlank()) prefs[Keys.UID] = profile.uid else prefs.remove(Keys.UID)
+      if (profile.phoneNumber != null) prefs[Keys.PHONE_NUMBER] = profile.phoneNumber else prefs.remove(Keys.PHONE_NUMBER)
     }
   }
 
@@ -165,6 +177,7 @@ class UserSessionStore(private val context: Context) {
     runCatching {
       CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
     }
+    runCatching { FirebaseAuth.getInstance().signOut() }
     context.vesperSessionDataStore.edit { it.clear() }
   }
 }
@@ -187,8 +200,94 @@ fun LoginScreen(
   var showSha1CopyAction by remember { mutableStateOf(false) }
   var sha1Copied by remember { mutableStateOf(false) }
   var contentVisible by remember { mutableStateOf(false) }
+  var phoneNumber by remember { mutableStateOf("") }
+  var verificationCode by remember { mutableStateOf("") }
+  var verificationId by remember { mutableStateOf<String?>(null) }
 
   LaunchedEffect(Unit) { contentVisible = true }
+
+  fun finishPhoneSignIn(user: FirebaseUser, verifiedPhone: String) {
+    val profile = UserProfile(
+      firstName = "User ••" + verifiedPhone.takeLast(4),
+      email = user.email,
+      isGuest = false,
+      uid = user.uid,
+      phoneNumber = user.phoneNumber ?: verifiedPhone,
+    )
+    coroutineScope.launch {
+      sessionStore.saveProfile(profile)
+      isAuthenticating = false
+      onSignInSuccess(profile)
+    }
+  }
+
+  fun sendPhoneVerificationCode() {
+    if (isAuthenticating) return
+    val normalizedPhone = phoneNumber.trim()
+    if (!Regex("^\\+[1-9][0-9]{7,14}$").matches(normalizedPhone)) {
+      errorMessage = "Enter your phone number with country code, for example +919876543210."
+      return
+    }
+    val activity = context.findActivity()
+    if (activity == null) {
+      errorMessage = "Unable to start phone verification from this screen."
+      return
+    }
+    errorMessage = null
+    isAuthenticating = true
+    val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+      override fun onVerificationCompleted(credential: com.google.firebase.auth.PhoneAuthCredential) {
+        FirebaseAuth.getInstance().signInWithCredential(credential).addOnCompleteListener { task ->
+          val user = task.result?.user
+          if (task.isSuccessful && user != null) finishPhoneSignIn(user, normalizedPhone)
+          else {
+            isAuthenticating = false
+            errorMessage = task.exception?.localizedMessage ?: "Phone verification failed."
+          }
+        }
+      }
+
+      override fun onVerificationFailed(exception: Exception) {
+        isAuthenticating = false
+        errorMessage = exception.localizedMessage ?: "Could not send the verification code."
+      }
+
+      override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+        verificationId = id
+        isAuthenticating = false
+        errorMessage = "Verification code sent. Enter the SMS code below."
+      }
+    }
+    val options = PhoneAuthOptions.newBuilder(FirebaseAuth.getInstance())
+      .setPhoneNumber(normalizedPhone)
+      .setTimeout(60L, TimeUnit.SECONDS)
+      .setActivity(activity)
+      .setCallbacks(callbacks)
+      .build()
+    PhoneAuthProvider.verifyPhoneNumber(options)
+  }
+
+  fun verifyPhoneVerificationCode() {
+    if (isAuthenticating) return
+    val id = verificationId
+    val code = verificationCode.trim()
+    if (id.isNullOrBlank() || code.length != 6 || !code.all(Char::isDigit)) {
+      errorMessage = "Enter the 6-digit code sent to your phone."
+      return
+    }
+    isAuthenticating = true
+    errorMessage = null
+    val credential = PhoneAuthProvider.getCredential(id, code)
+    FirebaseAuth.getInstance().signInWithCredential(credential).addOnCompleteListener { task ->
+      val user = task.result?.user
+      if (task.isSuccessful && user != null) finishPhoneSignIn(user, phoneNumber.trim())
+      else {
+        isAuthenticating = false
+        errorMessage = task.exception?.localizedMessage ?: "The verification code was not accepted."
+      }
+    }
+  }
+
 
   fun handleGoogleSignIn() {
     if (isAuthenticating) return
@@ -511,6 +610,63 @@ fun LoginScreen(
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
+          }
+        }
+
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        OutlinedTextField(
+          value = phoneNumber,
+          onValueChange = { phoneNumber = it },
+          enabled = !isAuthenticating && verificationId == null,
+          singleLine = true,
+          label = { Text("Phone number") },
+          placeholder = { Text("+91 9876543210") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+          modifier = Modifier.fillMaxWidth().testTag("phone_number_field"),
+        )
+
+        if (verificationId != null) {
+          Spacer(modifier = Modifier.height(8.dp))
+          OutlinedTextField(
+            value = verificationCode,
+            onValueChange = { verificationCode = it.filter(Char::isDigit).take(6) },
+            enabled = !isAuthenticating,
+            singleLine = true,
+            label = { Text("6-digit verification code") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth().testTag("phone_otp_field"),
+          )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Button(
+          onClick = { if (verificationId == null) sendPhoneVerificationCode() else verifyPhoneVerificationCode() },
+          enabled = !isAuthenticating,
+          shape = CircleShape,
+          contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = tokens.elevatedSurface, contentColor = tokens.textPrimary),
+          modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("phone_sign_in_button"),
+        ) {
+          if (isAuthenticating) {
+            CircularProgressIndicator(color = tokens.textPrimary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+          }
+          Text(if (verificationId == null) "Continue with phone" else "Verify code", style = MaterialTheme.typography.labelLarge)
+        }
+
+        if (verificationId != null) {
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.minimumInteractiveComponentSize().clip(CircleShape)
+              .clickable(enabled = !isAuthenticating, role = Role.Button) {
+                verificationId = null
+                verificationCode = ""
+                errorMessage = null
+              }.padding(horizontal = 16.dp, vertical = 8.dp),
+          ) {
+            Text("Change phone number", style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
           }
         }
 
