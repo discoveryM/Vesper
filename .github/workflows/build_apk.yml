@@ -7,6 +7,10 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
+permissions:
+  actions: read
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,20 +30,35 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Restore stable Debug Keystore cache
-        uses: actions/cache@v4
-        with:
-          path: debug.keystore
-          key: vesper-debug-keystore-v1
-
-      - name: Prepare Debug Keystore
+      - name: Restore stable Debug Keystore from latest successful main build
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
+          else
+            RUN_ID=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/build_apk.yml/runs?branch=main&status=success&per_page=1" \
+              | jq -r '.workflow_runs[0].id // empty')
+            if [ -n "$RUN_ID" ]; then
+              ARTIFACT_ID=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
+                | jq -r '.artifacts[]? | select(.name == "Permanent-Debug-Keystore" and .expired == false) | .id' | head -n 1)
+              if [ -n "$ARTIFACT_ID" ]; then
+                curl -fsSL -L -H "Authorization: Bearer $GH_TOKEN" \
+                  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
+                  -o /tmp/vesper-debug-keystore.zip
+                unzip -p /tmp/vesper-debug-keystore.zip debug.keystore > debug.keystore
+              fi
+            fi
+          fi
+
+      - name: Prepare Debug Keystore
+        run: |
+          if [ ! -s debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           else
-            echo "Using cached stable debug keystore"
+            echo "Using restored stable debug keystore"
           fi
 
       - name: Print Package Name & SHA-1 Fingerprint
