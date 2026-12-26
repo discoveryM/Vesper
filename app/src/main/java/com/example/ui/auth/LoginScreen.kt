@@ -37,8 +37,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -246,11 +248,12 @@ fun LoginScreen(
           try {
             result = credentialManager.getCredential(context = activity, request = idRequest)
             break
-          } catch (e: NoCredentialException) {
+          } catch (e: GetCredentialException) {
+            if (!isRetryableGoogleCredentialError(e)) throw e
             lastCredError = e
             Log.w(
               "Auth",
-              "GetGoogleIdOption threw NoCredentialException for $clientId; falling back to GetSignInWithGoogleOption",
+              "GetGoogleIdOption failed for $clientId (${e::class.java.simpleName}: ${e.errorMessage ?: e.message}); falling back to GetSignInWithGoogleOption",
               e,
             )
             val signInButtonOption =
@@ -264,11 +267,12 @@ fun LoginScreen(
             try {
               result = credentialManager.getCredential(context = activity, request = explicitRequest)
               break
-            } catch (e2: NoCredentialException) {
+            } catch (e2: GetCredentialException) {
+              if (!isRetryableGoogleCredentialError(e2)) throw e2
               lastCredError = e2
               Log.w(
                 "Auth",
-                "GetSignInWithGoogleOption also threw NoCredentialException for $clientId",
+                "GetSignInWithGoogleOption also failed for $clientId (${e2::class.java.simpleName}: ${e2.errorMessage ?: e2.message})",
                 e2,
               )
             }
@@ -433,12 +437,21 @@ fun LoginScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
               ) {
-                Text(
-                  text = message,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = tokens.textSecondary,
-                  textAlign = TextAlign.Center,
-                )
+                Box(
+                  modifier =
+                    Modifier
+                      .fillMaxWidth()
+                      .heightIn(max = 155.dp)
+                      .verticalScroll(rememberScrollState()),
+                ) {
+                  Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                }
                 if (showSha1CopyAction && packageSha1 != null) {
                   Box(
                     contentAlignment = Alignment.Center,
@@ -716,6 +729,25 @@ internal fun formatCredentialExceptionMessage(
       }
     }
   }
+}
+
+internal fun isRetryableGoogleCredentialError(exception: GetCredentialException): Boolean {
+  if (exception is NoCredentialException) return true
+  if (exception !is GetCredentialCancellationException) return false
+  val combined =
+    listOfNotNull(
+      exception.errorMessage?.toString(),
+      exception.message,
+      exception.cause?.message,
+    ).joinToString(" ").lowercase()
+  return combined.contains("[16]") ||
+    combined.contains("reauth failed") ||
+    combined.contains("account reauth") ||
+    combined.contains("[10]") ||
+    combined.contains("developer") ||
+    combined.contains("caller not whitelisted") ||
+    combined.contains("cannot find") ||
+    combined.contains("no credential")
 }
 
 private tailrec fun Context.findActivity(): Activity? =

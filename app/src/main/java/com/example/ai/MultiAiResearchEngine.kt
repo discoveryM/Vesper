@@ -46,8 +46,6 @@ private const val MODEL_GEMINI_HYDROGEN = "gemini-4-hydrogen"
 private const val MODEL_GEMINI_3_8_FLASH = "gemini-3.8-flash"
 private const val MODEL_GEMINI_3_5_LITE = "gemini-3.5-flash-lite"
 private const val MODEL_GEMINI_3_1_LITE = "gemini-3.1-flash-lite"
-private const val MODEL_GEMINI_2_5_FLASH = "gemini-2.5-flash"
-private const val MODEL_GEMINI_2_5_LITE = "gemini-2.5-flash-lite"
 private const val MODEL_GEMINI_FLASH = "gemini-3.8-flash"
 private const val MODEL_GEMINI_LITE = "gemini-3.5-flash-lite"
 private const val MODEL_GEMINI_IMAGE = "gemini-nano-banana-2.1"
@@ -262,6 +260,14 @@ class MultiAiResearchEngine(
   private fun isFirebaseAvailable(): Boolean {
     return runCatching { FirebaseApp.getInstance() }.isSuccess
   }
+
+  private fun resolveGeminiApiKey(keys: FreeAiKeys): String =
+    when {
+      keys.hasGeminiKey -> keys.geminiKey.trim()
+      isFirebaseAvailable() ->
+        runCatching { FirebaseApp.getInstance().options.apiKey }.getOrNull().orEmpty().trim()
+      else -> ""
+    }
 
   suspend fun ask(
     plainTextQuestion: String,
@@ -792,6 +798,7 @@ class MultiAiResearchEngine(
     systemInstruction: String,
     prompt: String,
     isFasterMode: Boolean,
+    useGoogleSearch: Boolean = true,
     onStreamText: (String) -> Unit,
     onStreamCitations: (List<SearchCitation>) -> Unit = {},
   ): GeminiApiResult = withContext(Dispatchers.IO) {
@@ -826,7 +833,9 @@ class MultiAiResearchEngine(
           }
           put("generationConfig", JSONObject().put("thinkingConfig", thinkingObj))
         }
-        put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
+        if (useGoogleSearch) {
+          put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
+        }
       }
     }
 
@@ -880,6 +889,47 @@ class MultiAiResearchEngine(
       } else {
         throw e
       }
+    }
+  }
+
+  private suspend fun tryLeftoverHydrogenFallback(
+    apiKey: String,
+    systemInstruction: String,
+    prompt: String,
+    useGoogleSearch: Boolean,
+    onLiveStatus: (String) -> Unit = {},
+    onStreamText: (String) -> Unit = {},
+  ): GeminiApiResult? {
+    if (apiKey.isBlank()) return null
+    val remaining = hydrogenQuotaStore?.getRemainingRequests() ?: HydrogenQuotaStore.DAILY_CAP
+    if (remaining <= 0) return null
+    onLiveStatus("Failing over to Gemini 4 Hydrogen (Faster Mode)…")
+    return try {
+      val result =
+        withTimeout(22_000L) {
+          executeGeminiHydrogenRequest(
+            apiKey = apiKey,
+            systemInstruction = systemInstruction,
+            prompt = prompt,
+            isFasterMode = true,
+            useGoogleSearch = useGoogleSearch,
+            onStreamText = onStreamText,
+          )
+        }
+      if (result.text.isNotBlank()) {
+        hydrogenQuotaStore?.recordRequestCompleted()
+        result
+      } else {
+        null
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      if (e.isRateLimitOrQuotaError()) {
+        hydrogenQuotaStore?.recordQuotaExceeded()
+      }
+      Log.w(TAG, "Leftover Gemini 4 Hydrogen fallback failed: ${e.message}", e)
+      null
     }
   }
 
@@ -1081,13 +1131,12 @@ class MultiAiResearchEngine(
     }
 
     var lastError: Throwable? = null
+    var fatalAuthError = false
     val geminiModels =
       listOf(
         MODEL_GEMINI_3_5_LITE,
         MODEL_GEMINI_3_1_LITE,
         MODEL_GEMINI_3_8_FLASH,
-        MODEL_GEMINI_2_5_FLASH,
-        MODEL_GEMINI_2_5_LITE,
       )
     for (modelId in geminiModels) {
       val freeAiEntry = FreeAiModel.entries.firstOrNull { it.geminiModelId == modelId }
@@ -1112,7 +1161,10 @@ class MultiAiResearchEngine(
           if (e.isRateLimitOrQuotaError() && freeAiEntry != null) {
             markModelRateLimited(freeAiEntry)
           }
-          if (e.isFatalAuthOrConfigError()) break
+          if (e.isFatalAuthOrConfigError()) {
+            fatalAuthError = true
+            break
+          }
           null
         }
       if (result != null) {
@@ -1121,6 +1173,25 @@ class MultiAiResearchEngine(
           isBeastReport = false,
           attributionTags = listOf("LIVE WEB SEARCH", "GOOGLE GROUNDING"),
           citations = result.citations,
+        )
+      }
+    }
+
+    if (!fatalAuthError) {
+      tryLeftoverHydrogenFallback(
+        apiKey = apiKey,
+        systemInstruction = systemInstruction,
+        prompt = question,
+        useGoogleSearch = true,
+        onLiveStatus = onLiveStatus,
+        onStreamText = onStreamText,
+      )?.let { hydrogenResult ->
+        return ResearchResult(
+          text = hydrogenResult.text,
+          isBeastReport = false,
+          attributionTags = listOf("GEMINI 4 HYDROGEN", "LIVE WEB SEARCH", "QUOTA FAILOVER"),
+          citations = hydrogenResult.citations,
+          resolvedModel = null,
         )
       }
     }
@@ -1211,41 +1282,6 @@ class MultiAiResearchEngine(
       }
     }
 
-    // Secondary silent Gemini 2.5 failover when 3.x models experience 503 high demand or 429 limits
-    if (!fatalAuthError && keys.hasGeminiKey) {
-      val secondaryIds = listOf(MODEL_GEMINI_2_5_FLASH, MODEL_GEMINI_2_5_LITE)
-      for (fallbackId in secondaryIds) {
-        onLiveStatus("Switching to stable Gemini backup…")
-        val fallbackAttempt = runCatching {
-          executeSingleGeminiModel(
-            keys = keys,
-            modelId = fallbackId,
-            systemInstruction = systemInstruction,
-            prompt = question,
-            timeoutMs = FAST_CHAT_TIMEOUT_MS,
-            onStreamText = onStreamText,
-          )
-        }
-        if (fallbackAttempt.isSuccess) {
-          val text = fallbackAttempt.getOrThrow()
-          if (text.isNotBlank()) {
-            return ResearchResult(
-              text = text,
-              isBeastReport = false,
-              attributionTags = listOf(fallbackId.uppercase()),
-              resolvedModel = null,
-            )
-          }
-        } else {
-          val err = fallbackAttempt.exceptionOrNull()!!
-          if (err is CancellationException) throw err
-          lastError = err
-          Log.w(TAG, "Secondary Gemini backup $fallbackId failed: ${err.message}")
-          if (err.isFatalAuthOrConfigError()) break
-        }
-      }
-    }
-
     // Backup provider failover only if backup provider keys are actually configured
     if (keys.hasOpenRouterOrGroqKey || keys.hasCloudflareKey) {
       onLiveStatus("Routing to available backup provider…")
@@ -1276,6 +1312,27 @@ class MultiAiResearchEngine(
       }
       backupAttempt.exceptionOrNull()?.let { err ->
         if (err is CancellationException) throw err
+      }
+    }
+
+    // Leftover AI failover: if everyday Gemini models and configured backups are exhausted, use Gemini 4 Hydrogen (Faster Mode)
+    val fallbackApiKey = resolveGeminiApiKey(keys)
+    if (!fatalAuthError && fallbackApiKey.isNotBlank()) {
+      tryLeftoverHydrogenFallback(
+        apiKey = fallbackApiKey,
+        systemInstruction = systemInstruction,
+        prompt = question,
+        useGoogleSearch = false,
+        onLiveStatus = onLiveStatus,
+        onStreamText = onStreamText,
+      )?.let { hydrogenResult ->
+        return ResearchResult(
+          text = hydrogenResult.text,
+          isBeastReport = false,
+          attributionTags = listOf("GEMINI 4 HYDROGEN", "QUOTA FAILOVER"),
+          citations = hydrogenResult.citations,
+          resolvedModel = null,
+        )
       }
     }
 
@@ -1594,7 +1651,18 @@ class MultiAiResearchEngine(
         }.getOrNull()?.let { return it }
       }
 
-      directAttempt.exceptionOrNull()?.let { throw it }
+      val directError = directAttempt.exceptionOrNull()
+      if (directError?.isFatalAuthOrConfigError() != true) {
+        tryLeftoverHydrogenFallback(
+          apiKey = keys.geminiKey.trim(),
+          systemInstruction = systemInstruction,
+          prompt = prompt,
+          useGoogleSearch = useGoogleSearchIfKey,
+          onStreamText = onStreamText,
+        )?.let { return it.text }
+      }
+
+      directError?.let { throw it }
     }
 
     if (isFirebaseAvailable()) {
@@ -1620,7 +1688,20 @@ class MultiAiResearchEngine(
           allowOtherProvidersFallback = allowOtherProvidersFallback,
           disableThinking = disableThinking,
           onStreamText = onStreamText,
-        ).getOrNull() ?: throw firebaseErr
+        ).getOrNull() ?: run {
+          val fallbackKey = resolveGeminiApiKey(keys)
+          if (!firebaseErr.isFatalAuthOrConfigError() && fallbackKey.isNotBlank()) {
+            tryLeftoverHydrogenFallback(
+              apiKey = fallbackKey,
+              systemInstruction = systemInstruction,
+              prompt = prompt,
+              useGoogleSearch = useGoogleSearchIfKey,
+              onStreamText = onStreamText,
+            )?.text
+          } else {
+            null
+          }
+        } ?: throw firebaseErr
       }
     }
 
@@ -1671,8 +1752,6 @@ class MultiAiResearchEngine(
         MODEL_GEMINI_3_5_LITE,
         MODEL_GEMINI_3_1_LITE,
         MODEL_GEMINI_3_8_FLASH,
-        MODEL_GEMINI_2_5_FLASH,
-        MODEL_GEMINI_2_5_LITE,
       )
     for (modelId in geminiModels) {
       val freeAiEntry = FreeAiModel.entries.firstOrNull { it.geminiModelId == modelId }
@@ -1705,7 +1784,7 @@ class MultiAiResearchEngine(
         }
       if (!direct.isNullOrBlank()) return Result.success(direct)
     }
-    return if (lastError != null) Result.failure(lastError) else Result.success(null)
+    return Result.failure(lastError ?: IOException("All everyday Gemini models reached their rate limit."))
   }
 
   private suspend fun tryOptionalUserKeys(
@@ -2049,7 +2128,7 @@ class MultiAiResearchEngine(
   ): Bitmap? {
     if (!keys.hasGeminiKey) return null
     val apiKey = keys.geminiKey.trim()
-    val imageModels = listOf("gemini-3.5-flash-lite", "gemini-2.0-flash-exp-image-generation")
+    val imageModels = listOf(MODEL_GEMINI_IMAGE)
     for (modelId in imageModels) {
       val bmp =
         runCatching {

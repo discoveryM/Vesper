@@ -480,12 +480,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
       PersonalMemoryExtractor.looksLikePersonalInfo(promptText)
     ) {
       viewModelScope.launch {
-        val extracted =
-          PersonalMemoryExtractor.extractFacts(
-            userMessage = promptText,
-            existingMemories = piPrefsSnapshot.memories.map { it.text },
-            researchEngine = researchEngine,
-          )
+        val extracted = PersonalMemoryExtractor.extractFactsLocally(promptText)
         val savedFacts =
           extracted.mapNotNull { (factText, category) ->
             personalIntelligenceStore.addMemoryFact(factText, category)
@@ -1088,14 +1083,20 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 quizFreeText to null
               }
 
+            val lowerPromptForVisual = promptText.lowercase()
+            val explicitVisualAsk =
+              DiagramChartParser.isDiagramOrChartRequest(promptText) ||
+                lowerPromptForVisual.contains("explain with image") ||
+                lowerPromptForVisual.contains("with an image") ||
+                lowerPromptForVisual.contains("with images") ||
+                lowerPromptForVisual.contains("generate image") ||
+                lowerPromptForVisual.contains("draw a ") ||
+                lowerPromptForVisual.contains("draw me ") ||
+                lowerPromptForVisual.contains("illustrat")
             val shouldGenerateVisual =
               parsedDiagram == null &&
                 !isQuizRequest &&
-                MultiAiResearchEngine.shouldExplainVisually(
-                  userPrompt = promptText,
-                  answerText = visibleText,
-                  isBeastReport = researchResult.isBeastReport,
-                )
+                explicitVisualAsk
 
             appendAssistantMessage(
               threadId = threadId,
@@ -1999,25 +2000,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     if (acctKey != null && changed != null && allThreads != null) {
       viewModelScope.launch {
         chatHistoryStore.saveThread(acctKey, allThreads, changed)
-      }
-    }
-    if (_uiState.value.threads.find { it.id == threadId }?.title == titleSeed.take(36) && _uiState.value.isOnline) {
-      viewModelScope.launch {
-        val aiTitle = researchEngine.generateChatTitle(titleSeed)
-        if (!aiTitle.isNullOrBlank()) {
-          _uiState.update { st ->
-            val updated = st.threads.map { t ->
-              if (t.id == threadId) t.copy(title = aiTitle) else t
-            }
-            st.copy(threads = updated)
-          }
-          if (acctKey != null) {
-            val updated = _uiState.value.threads.find { it.id == threadId }
-            if (updated != null) {
-              chatHistoryStore.saveThread(acctKey, _uiState.value.threads, updated)
-            }
-          }
-        }
       }
     }
   }

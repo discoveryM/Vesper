@@ -17,7 +17,10 @@ import com.example.files.DeliverableFileType
 import com.example.hardware.LocalNotificationMessage
 import com.example.security.PhoneSecurityAuditEngine
 import com.example.security.SecurityShieldEngine
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.ui.auth.UserProfile
+import com.example.ui.auth.isRetryableGoogleCredentialError
 import com.example.ui.auth.resolveCandidateWebClientIds
 import com.example.ui.auth.resolveGoogleWebClientId
 import com.example.ui.home.ChatMessage
@@ -467,5 +470,35 @@ class ExampleUnitTest {
         defaultWebClientIdRes = resClientId,
       ),
     )
+  }
+
+  @Test
+  fun retryableGoogleCredentialErrorDistinguishesReauthConfigFailuresFromUserCancel() {
+    assertTrue(isRetryableGoogleCredentialError(NoCredentialException("No credentials available")))
+    assertTrue(
+      isRetryableGoogleCredentialError(
+        GetCredentialCancellationException("[16] Account reauth failed."),
+      ),
+    )
+    assertTrue(
+      isRetryableGoogleCredentialError(
+        GetCredentialCancellationException("[10] Caller not whitelisted / Developer error"),
+      ),
+    )
+    assertFalse(
+      isRetryableGoogleCredentialError(
+        GetCredentialCancellationException("activity is cancelled by the user."),
+      ),
+    )
+  }
+
+  @Test
+  fun configuredGeminiModelsExcludeDeprecatedGemini25Ids() {
+    val geminiIds = FreeAiModel.entries.mapNotNull { it.geminiModelId }
+    assertEquals(
+      listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"),
+      geminiIds,
+    )
+    assertFalse(geminiIds.any { it.contains("2.5") })
   }
 }
