@@ -48,16 +48,21 @@ jobs:
       - name: Restore and validate Firebase configuration
         env:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
             echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
-            test -s app/google-services.json
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+
+          if [ -s app/google-services.json ]; then
             grep -q '"package_name"[[:space:]]*:[[:space:]]*"com.discoverym.vesper"' app/google-services.json || {
               echo "::error::google-services.json does not contain package com.discoverym.vesper"
               exit 1
             }
-          elif [ ! -f app/google-services.json ]; then
-            echo "::warning::GOOGLE_SERVICES_JSON_B64 is missing. Firebase Google/Phone sign-in cannot work in this APK until a matching Firebase google-services.json is configured."
+          else
+            echo "::warning::Add GOOGLE_SERVICES_JSON or GOOGLE_SERVICES_JSON_B64 in GitHub Actions Secrets. Firebase Google/Phone sign-in cannot work in this APK without it."
           fi
 
       - name: Inject optional CI API keys from GitHub Secrets
