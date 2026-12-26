@@ -92,8 +92,10 @@ private fun VesperAppRoot(
   LaunchedEffect(userProfile) {
     val profile = userProfile
     if (profile != null && !profile.isGuest) {
-      val firebaseUid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
-      if (firebaseUid.isNullOrBlank() || firebaseUid != profile.uid) {
+      val firebaseAuth = runCatching { FirebaseAuth.getInstance() }.getOrNull()
+      // If Firebase config is absent, preserve the existing local session and its local history.
+      // Once Firebase is configured, require the persisted profile to match the live Auth user.
+      if (firebaseAuth != null && firebaseAuth.currentUser?.uid != profile.uid) {
         sessionStore.clearSession()
       }
     }
